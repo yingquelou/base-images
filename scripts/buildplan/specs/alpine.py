@@ -1,7 +1,9 @@
 """Alpine：suite 维度是补丁版本，架构由官方发布源现查。
 
 - minirootfs：官方 minirootfs 原样下载，按架构合成一个多架构索引
-- wsl：Dockerfile.alpine 基于 alpine:latest 派生的 WSL 镜像，固定 amd64
+
+WSL 定制镜像（`wsl:alpine`）不在这里：WSL 专有的 wsl.conf / 发行版图标不属于「纯 OCI
+分发基础镜像」的职责，已移交给 wsl-dockerd-rootfs 仓库维护。
 """
 
 from .. import api
@@ -18,19 +20,8 @@ _MINIROOTFS = Variant(
     shell="sh",
     defer_arches=True,
 )
-_WSL = Variant(
-    name="wsl",
-    kind="wsl",
-    pipeline="alpine",
-    script="Dockerfile.alpine",
-    builder="buildx",
-    image="wsl:alpine",
-    shell="sh",
-    fixed_arches=("amd64",),
-    platforms="linux/amd64",
-)
 
-VARIANTS = (_MINIROOTFS, _WSL)
+VARIANTS = (_MINIROOTFS,)
 
 
 class _VersionPattern:
@@ -42,7 +33,7 @@ class _VersionPattern:
 
 
 def enumerate_targets(builder, suite_tokens):
-    """默认只取官方最新稳定版，点名时才追加历史版本；wsl 固定跟随 alpine:latest。"""
+    """默认只取官方最新稳定版，点名时才追加历史版本。"""
     latest = api.alpine_latest_version()
     versions = []
     if latest:
@@ -71,7 +62,6 @@ def enumerate_targets(builder, suite_tokens):
         if version == latest:
             aliases.append("latest")
         targets.append(make_target(_NAME, _MINIROOTFS, version, builder, True, aliases))
-    targets.append(make_target(_NAME, _WSL, "latest", builder, True, ["latest"]))
     return targets
 
 
@@ -85,6 +75,6 @@ SPEC = Spec(
     variants=VARIANTS,
     enumerate=enumerate_targets,
     arches_for=arches_for,
-    builders=(),          # 两个变体都固定了 builder（official / buildx），不参与 --builder
+    builders=(),          # 变体固定了 builder（official），不参与 --builder
     family="apk",
 )

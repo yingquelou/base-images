@@ -117,27 +117,30 @@ README 的镜像表、[derivatives.md](derivatives.md) 的“已发布的基础�
 ## 二、已有发行版新增变体
 
 改该发行版 spec 的 `VARIANTS`，声明新变体属于哪个 `pipeline`。例如给 Debian 加一个
-`wsl` 变体：
+`minimal` 变体（复用现有的 `rootfs` 管线，只是换一个剪裁脚本）：
 
 ```python
-_WSL = Variant(
-    name="wsl",
-    kind="wsl",
-    pipeline="alpine",        # 走 buildx 管线（工作流已有 wsl 分支）
-    script="Dockerfile.debian-wsl",
-    builder="buildx",
-    image="wsl:debian",       # 镜像名模板，{distro} / {suite} 占位
-    fixed_arches=("amd64",),
-    platforms="linux/amd64",
+_MINIMAL = Variant(
+    name="minimal",
+    kind="rootfs",
+    pipeline="rootfs",                 # 走 build-rootfs 管线
+    script="scripts/debian-minimal.sh",  # 入口必须存在，--doctor 会检查
+    shell="sh",
+    fixed_arches=("amd64", "arm64"),
 )
-VARIANTS = (_MAIN, _ANCIENT, _WSL)
+VARIANTS = (_MAIN, _ANCIENT, _MINIMAL)
 ```
 
-- `pipeline` 决定进哪条矩阵（`rootfs` → `build-rootfs`，`alpine` → `build-alpine`）。
-  没有对应 job 的 pipeline 会被引擎直接拒绝，而不是悄悄不构建。
+- `pipeline` 决定进哪条矩阵（当前只有 `rootfs` → `build-rootfs`，`alpine` → `build-alpine`）。
+  没有对应 job 的 pipeline 会被引擎直接拒绝，而不是悄悄不构建；新增 pipeline 必须同时给
+  工作流加 job。
 - `fixed_arches` 非空表示不查官方 Release（已知架构的变体）。
 - `defer_arches=True` 表示未点名架构时把枚举交给发布脚本（下载型变体，避免计划阶段抖动）。
-- `image` 是发布名模板，默认 `{distro}:{suite}`；`wsl` 用固定名 `wsl:alpine`。
+- 发布名默认 `{distro}:{suite}`；需要独立镜像名时用 `image="名字:标签"`（如 `foo:bar`）。
+  独立镜像名意味着一个新的 GHCR 包，要么首次由本仓库创建，要么先给本仓库 Actions 写权限。
+
+WSL 这类带平台专有定制的镜像不要加进来：它不是纯 Linux 分发基础镜像，属于 WSL 场景，
+在 [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs) 维护。
 
 Variant 全部字段：
 

@@ -15,7 +15,6 @@
 | `ghcr.io/yingquelou/ubuntu` | Ubuntu 各发布套件的 rootfs | `<suite>`、`latest`、`lts` | 该套件官方可用架构（见下） |
 | `ghcr.io/yingquelou/deepin` | deepin 各套件的 rootfs（crimson / beige / apricot） | `<suite>` | 该套件官方可用架构（见下） |
 | `ghcr.io/yingquelou/alpine` | Alpine 官方 minirootfs | `<version>`、`<major.minor>`、`latest` | 官方全部架构 |
-| `ghcr.io/yingquelou/wsl` | 基于 `alpine:latest` 的 WSL 镜像 | `alpine` | linux/amd64 |
 
 每个套件/版本只发布**一个多架构标签**，架构是索引里的 platform 条目，不存在
 `<suite>-amd64`、`<suite>-i386`、`<version>-<arch>` 这类逐架构标签。
@@ -71,9 +70,6 @@ docker run --rm -it ghcr.io/yingquelou/alpine:3.24.4 sh
 # 提供的 i386/amd64/arm64/riscv64/loong64 发布多架构索引
 docker pull ghcr.io/yingquelou/deepin:crimson
 docker run --rm -it --platform linux/arm64 ghcr.io/yingquelou/deepin:crimson bash
-
-# WSL 镜像
-docker pull ghcr.io/yingquelou/wsl:alpine
 ```
 
 镜像内 `apt` / `dpkg`、`apk` 均完整可用：构建阶段只清理缓存、文档和语言包，

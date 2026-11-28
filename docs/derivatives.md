@@ -1,11 +1,15 @@
 # 派生镜像的契约
 
 本仓库只构建**基础镜像**（Linux 分发本身：Debian / Ubuntu / deepin 的 rootfs、Alpine 的
-minirootfs、以及带加工步骤的 `wsl:alpine`）。gcc、python 这类“在基础镜像之上再装东西”的
-镜像属于**派生镜像**，由[下游仓库](#下游仓库怎么接)构建。
+minirootfs）。gcc、python 这类“在基础镜像之上再装东西”的镜像属于**派生镜像**，由
+[下游仓库](#下游仓库怎么接)构建。
+
+WSL 定制镜像（`wsl:<distro>`，带 `wsl.conf` 与发行版图标）也不在本仓库：它不是「纯 Linux
+分发」，而是 WSL 场景的产物，由 [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs)
+维护（它同时消费这份清单里的 `alpine` 作为底座）。
 
 这条边界不只是仓库划分，也决定了四元组里 `variant` 这一维的含义：在本仓库它是基础镜像的
-形态（`rootfs` / `minirootfs` / `wsl`），在下游仓库它是派生变体的名字（`gcc` / `python` …）。
+形态（`rootfs` / `minirootfs`），在下游仓库它是派生变体的名字（`gcc` / `python` …）。
 两边共用同一套解析语义，基础镜像这边用一份机器可读清单交付。
 
 ## 为什么要在本仓库留这个维度
@@ -24,7 +28,7 @@ debian-bookworm-arm64-rootfs     本仓库：基础 rootfs
 
 因此本仓库把 `variant` 保留为四元组的最后一维，并在 `scripts/build-plan.py` 里明确：
 
-- 基础变体是可构建的（`rootfs` / `minirootfs` / `wsl`）；
+- 基础变体是可构建的（`rootfs` / `minirootfs`）；
 - 派生变体不是本仓库的构建目标，传进来会直接报错并指路到本文档，而不是当成“未知变体”。
 
 ## 下游仓库怎么接
@@ -48,7 +52,7 @@ gh run download <run-id> -n base-images
   "schema": 1,
   "generated": "2026-11-28T13:35:24Z",
   "registry": "ghcr.io/yingquelou",
-  "base_variants": { "debian": ["rootfs"], "deepin": ["rootfs"], "alpine": ["minirootfs", "wsl"] },
+  "base_variants": { "debian": ["rootfs"], "deepin": ["rootfs"], "alpine": ["minirootfs"] },
   "targets": [
     {
       "distro": "deepin",
@@ -139,7 +143,7 @@ FROM ghcr.io/yingquelou/alpine:latest      # 浮动别名，拿不到版本与�
 | 事项 | 本仓库 | 下游仓库 |
 | --- | --- | --- |
 | Debian/Ubuntu/deepin rootfs、Alpine minirootfs | 构建、发布 | 消费 |
-| `wsl:alpine`（Dockerfile 派生） | 构建、发布 | 消费 |
+| `wsl:alpine` 等 WSL 定制镜像 | —（已移交） | 由 wsl-dockerd-rootfs 构建 |
 | gcc / python / node / rust 等工具链镜像 | — | 构建、发布 |
 | 套件清单、官方架构解析 | 维护（唯一来源） | 读清单 |
 | 基础镜像的 `latest` / `lts` 别名 | 维护 | 消费 |
@@ -153,7 +157,6 @@ FROM ghcr.io/yingquelou/alpine:latest      # 浮动别名，拿不到版本与�
 | `ghcr.io/yingquelou/ubuntu` | Ubuntu 各套件 rootfs | 套件官方架构 |
 | `ghcr.io/yingquelou/deepin` | deepin 各套件 rootfs（crimson / beige / apricot） | 套件官方架构 |
 | `ghcr.io/yingquelou/alpine` | Alpine minirootfs | 官方全部架构 |
-| `ghcr.io/yingquelou/wsl` | WSL 用 Alpine | linux/amd64 |
 
 deepin 是这条边界的直接受益者：Docker Hub 的 `linuxdeepin/deepin` 只有一个 amd64
 manifest，而官方仓库本身提供 `i386 amd64 arm64 riscv64 loong64`——本仓库按官方架构发布

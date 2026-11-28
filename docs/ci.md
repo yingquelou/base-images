@@ -22,8 +22,7 @@ push 到 master 不再自动构建或发布任何镜像。
 | `debian` | — | — | — | Debian 全部套件 |
 | — | — | — | — | 全量（65 个 rootfs 套件 + Alpine），必须勾 `confirm` |
 
-变体当前取值：`rootfs`（Debian / Ubuntu / deepin）、`minirootfs`（Alpine 官方 minirootfs）、
-`wsl`（基于 `alpine:latest` 的 WSL 镜像，只有 amd64）。`builder`（debootstrap /
+变体当前取值：`rootfs`（Debian / Ubuntu / deepin）、`minirootfs`（Alpine 官方 minirootfs）。`builder`（debootstrap /
 mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现（deepin 固定 mmdebstrap）。
 
 派生变体（`gcc`、`python` 等）不在这里构建：传进 `--variant` 会明确报错并指向
@@ -36,7 +35,7 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
 | `distro` | 留空=全部；取值见 `python3 scripts/build-plan.py --list-distros`（当前是 Debian / Ubuntu / deepin / Alpine） |
 | `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`deepin:crimson`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版 |
 | `arch` | 架构名，留空=官方该套件的全部架构 |
-| `variant` | `rootfs` / `minirootfs` / `wsl`，留空=全部 |
+| `variant` | `rootfs` / `minirootfs`，留空=全部 |
 | `builder` | `debootstrap` / `mmdebstrap`，只影响 rootfs 变体的实现 |
 | `reuse` | `auto`（默认，只在只重建部分架构时合并已发布索引）/ `always` / `never`（整体覆盖，标签上其余平台会消失，仅用于救急） |
 | `publish` | 关掉时只构建、上传日志，不推注册表 |
@@ -76,15 +75,14 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
 
 ```
 plan ─┬─ build-rootfs（矩阵：每套件一个 job，job 内架构串行，max-parallel 20）
-      ├─ build-alpine（矩阵：minirootfs 与 wsl 两种 kind）
+      ├─ build-alpine（矩阵：只有 minirootfs 一种 kind）
       └─ promote（仅当 publish 且 rootfs 构建成功）
 ```
 
 - `build-rootfs`：`debootstrap`/`mmdebstrap` 构建 + `publish-rootfs.sh push`；远古套件
   （buzz…slink）走 `debian-ancient.py`，deepin 走 `deepin-mmdebstrap.sh`。超时 360 分钟。
-- `build-alpine`：`minirootfs` 用 `publish-alpine-image.sh` 下载官方 tarball 后合索引；
-  `wsl` 用 `docker/build-push-action`（`provenance: false`）。同一次运行里同时重建基础镜像
-  与 `wsl` 时，`wsl` 可能先拉到旧的 `alpine:latest`；需要严格先后时跑两次。
+- `build-alpine`：`publish-alpine-image.sh` 下载官方 tarball 后合多架构索引。
+  WSL 定制镜像（`wsl:alpine`）不在这里构建，见 `docs/derivatives.md` 的职责边界表。
 - `promote`：只把已发布的套件索引 `skopeo copy --all` 成 `latest` / `lts`，digest 不变。
 
 ## 只重建部分架构时的索引合并

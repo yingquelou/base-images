@@ -52,7 +52,7 @@ CI 里由 `scripts/build-plan.py` 决定构建哪几个四元组；本地可以�
 ```bash
 python3 scripts/build-plan.py --distro debian --suite bookworm --arch arm64
 python3 scripts/build-plan.py --suite "noble jammy" --arch i386 --variant rootfs
-python3 scripts/build-plan.py --distro alpine            # 最新稳定版 minirootfs + wsl
+python3 scripts/build-plan.py --distro alpine            # 官方最新稳定版的 minirootfs
 ```
 
 它读的是构建脚本自己的套件清单和官方发布源的架构，所以预览结果与 Actions 完全一致；

@@ -23,7 +23,6 @@
 #   ghcr.io/yingquelou/alpine:<version>          含官方全部架构的多架构索引
 #   ghcr.io/yingquelou/alpine:<major.minor>      该系列最新补丁的别名
 #   ghcr.io/yingquelou/alpine:latest             仅在构建的就是官方最新稳定版时移动
-#   ghcr.io/yingquelou/wsl:alpine                基于 alpine:latest 的 WSL 镜像（amd64）
 #
 # plan job 同时产出一份 base-images.json（基础镜像清单：镜像引用 + 架构），供下游派生
 # 仓库（gcc/python 等）消费；本仓库不构建派生变体，契约见 docs/derivatives.md。
@@ -46,7 +45,7 @@ on:
         type: string
         default: ''
       variant:
-        description: 'variant：rootfs / minirootfs / wsl（留空=全部变体）'
+        description: 'variant：rootfs / minirootfs（留空=全部变体）'
         type: string
         default: ''
       builder:
@@ -277,9 +276,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Alpine：minirootfs 变体直接下载官方 tarball，wsl 变体用 buildx 基于 alpine:latest 构建。
-  # 注意：同一次运行里同时重建基础镜像与 wsl 时，wsl 可能在基础镜像推上去之前就开始拉
-  # alpine:latest；需要两者严格先后时，跑两次（先 minirootfs，再 wsl）。
+  # Alpine：minirootfs 变体直接下载官方 tarball，按架构合成多架构索引。
+  # WSL 定制镜像（wsl:alpine）已移交 wsl-dockerd-rootfs 仓库，不在这里构建。
   build-alpine:
     needs: plan
     if: ${{ needs.plan.outputs.alpine_count != '0' }}
@@ -320,25 +318,6 @@ jobs:
         run: |
           export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
           scripts/publish-alpine-image.sh
-
-      - uses: docker/setup-buildx-action@v3
-        if: ${{ matrix.kind == 'wsl' }}
-
-      - name: Build and push wsl:alpine
-        if: ${{ matrix.kind == 'wsl' }}
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.alpine
-          platforms: ${{ matrix.platforms || 'linux/amd64' }}
-          push: ${{ inputs.publish }}
-          # 不保留 attestation，避免多出 unknown/unknown 平台条目
-          provenance: false
-          tags: ghcr.io/yingquelou/wsl:alpine
-          labels: |
-            org.opencontainers.image.source=https://github.com/yingquelou/docker-images
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   # 套件标签已由各 build job 直接推送成多架构索引，这里只把本次构建到的官方最新套件的
   # 索引复制成 latest/lts（skopeo copy --all，digest 不变，不产生逐架构标签）

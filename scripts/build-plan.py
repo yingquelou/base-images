@@ -29,7 +29,7 @@ def main(argv):
                              "（Alpine 留空=官方最新稳定版）")
     parser.add_argument("--arch", default="", help="架构，留空=官方该套件的全部架构")
     parser.add_argument("--variant", default="",
-                        help="基础镜像变体（rootfs/minirootfs/wsl），留空=全部；"
+                        help="基础镜像变体（rootfs/minirootfs），留空=全部；"
                              "gcc/python 等派生变体在下游仓库构建")
     parser.add_argument("--builder", default=engine.default_builder(specs), choices=builders,
                         help="rootfs 变体的构建器（不改变四元组，只换实现）；"

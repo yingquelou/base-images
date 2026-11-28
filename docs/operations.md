@@ -8,7 +8,7 @@
 - **已存在的包**需要在各包的 Package settings → Manage Actions access 里把
   `yingquelou/docker-images` 加为 **Write**；否则 `GITHUB_TOKEN` 会报
   `denied: permission_denied: write_package`。新建包由 Actions 首次推送时会自动获得写权限。
-  需要授权的包：`debian`、`ubuntu`、`alpine`、`wsl`。
+  需要授权的包：`debian`、`ubuntu`、`deepin`、`alpine`（`wsl` 已移交给 wsl-dockerd-rootfs，授权在该仓库做）。
 - 包的可见性：现有四个包均为 public；新标签继承包可见性。新建包默认 private，需要手动改 public。
 - 镜像带 `org.opencontainers.image.source` 标签，新版本会自动关联到本仓库。
 
@@ -27,7 +27,7 @@ gh workflow run images.yml -f distro=ubuntu -f suite=noble
 # 冒烟：一个 Debian + 一个 Ubuntu 套件，各只构建 amd64
 gh workflow run images.yml -f distro="debian ubuntu" -f suite="trixie noble" -f arch=amd64
 
-# Alpine 最新稳定版（minirootfs 全架构 + wsl:alpine）
+# Alpine 最新稳定版（minirootfs 全架构）
 gh workflow run images.yml -f distro=alpine
 
 # Alpine 指定补丁版本的单个架构

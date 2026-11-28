@@ -163,12 +163,12 @@ class Variant:
 
     pipeline  决定走哪条 CI 管线：`rootfs`（构建脚本 + publish-rootfs.sh）
               或 `alpine`（官方 minirootfs 下载 + publish-alpine-image.sh / buildx）
-    kind      管线内的具体形态（rootfs / ancient / alpine-base / wsl），
+    kind      管线内的具体形态（rootfs / ancient / alpine-base），
               工作流用它区分子步骤，新增 kind 时只需在对应管线里加分支
     script    构建入口，支持 {builder} 占位；alpine 的下载型变体忽略它
     builder   固定构建器；None 表示跟随 --builder
     image     发布后的镜像名模板（{distro} / {suite} 占位）
-    fixed_arches  非空表示不查官方 Release（远古套件、wsl 这类已知架构的变体）
+    fixed_arches  非空表示不查官方 Release（远古套件这类架构已知、不随 Release 变的变体）
     defer_arches  未点名架构时把枚举交给发布脚本（下载型变体，避免计划阶段 HEAD 抖动）
     platforms 需要 buildx 时给 docker 平台串
     """
