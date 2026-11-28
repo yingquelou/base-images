@@ -68,8 +68,10 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
   `meta-release`、`meta-release-lts`），不会每天做几次“目标不存在”的空操作；deepin 没有
   这两个别名（官方只有一条发布线）。
 - 输出两份矩阵（rootfs / alpine）、一份人类可读计划，以及一份给下游仓库的
-  `base-images.json`（`--manifest`，见 [derivatives.md](derivatives.md)）。计划与清单同时
-  写进 Actions 的 run summary，清单另作为 `base-images` artifact 保留 30 天。
+  `base-images.json`（`--manifest`，见 [derivatives.md](derivatives.md)）。清单是**全量目录**
+  （全部发行版 × 套件 × 变体），不受本次 `--distro/--suite` 过滤影响，所以下游任何时候
+  下载到的都是一份完整的底座清单；代价是生成时并行探测全部套件的官方架构，约一分钟。
+  计划与清单同时写进 Actions 的 run summary，清单另作为 `base-images` artifact 保留 30 天。
 
 ## 任务
 

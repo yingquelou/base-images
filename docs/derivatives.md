@@ -79,6 +79,11 @@ gh run download <run-id> -n base-images
 `arches` 是官方声明、且本仓库会发布的架构集合。下游据此生成自己的矩阵，不要在脚本里
 再抄一份发行版清单——那是漂移的起点。
 
+清单是**全量目录**：它列出本仓库注册的全部发行版 × 套件 × 变体，不随生成时那次运行的
+`--distro/--suite` 过滤条件收窄。下游不该因为“上游最近一次只构建了 alpine”而拿不到
+`debian`——这正是把清单从构建矩阵里分出来的原因。代价是生成时要探测约 66 个套件的官方
+架构（并行，CI 里约一分钟）。
+
 `platforms` 是这些架构名对应的 OCI 平台串（同一个架构在不同发行版里叫法不同：
 `amd64`/`x86_64`、`arm64`/`aarch64`，`armhf` 在 Alpine 是 ARMv6 而在 Debian 是 ARMv7）。
 它和发布时写进索引的平台串同源（`scripts/buildplan/platforms.py`），下游可以直接拼

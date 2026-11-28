@@ -12,6 +12,7 @@
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import api
@@ -253,6 +254,38 @@ def image_ref(item, registry, owner):
                          item.image.format(distro=item.distro, suite=item.suite))
 
 
+def catalog_entries(specs, builder):
+    """全部发行版 × 全部套件 × 全部变体，带官方架构——清单的内容。
+
+    清单是「已发布目录」，不是「本次构建了什么」。下游拿清单是为了知道自己能基于哪些
+    底座构建；如果它随上游某次运行的过滤条件收窄，下游就会莫名其妙少一半选项（实测：
+    上游只跑过 alpine 的一次运行产出的清单里没有 debian，下游的 deb 构建直接失败）。
+    因此这里不看 `--distro/--suite/--variant/--arch`，只受 builder 影响。
+
+    解析失败的套件只警告并跳过：清单是目录，个别归档源抖一下不该让整份清单失败。
+
+    66 个套件逐个串行请求 Release 要两分钟，所以这里按目标并行（只影响清单路径，
+    计划表里的矩阵仍走串行的 resolve_arrays）。
+    """
+    specs_by_name = {spec.name: spec for spec in specs}
+    entries = universe(specs, builder, [], [spec.name for spec in specs])
+
+    def fetch(item):
+        if item.fixed_arches:
+            return item, list(item.fixed_arches)
+        return item, specs_by_name[item.distro].arches_for(item.suite, item.modern)
+
+    resolved = []
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for item, arches in pool.map(fetch, entries):
+            if arches is None:
+                warn("清单里跳过 %s/%s：官方架构解析失败" % (item.distro, item.suite))
+                continue
+            item.official = list(arches)
+            resolved.append(item)
+    return resolved
+
+
 def build_manifest(specs, entries, latest_targets, lts_targets):
     """给下游仓库（gcc/python 等派生镜像）的机器可读清单。
 
@@ -384,14 +417,18 @@ def run(specs, args):
         print("  别名：latest=[%s] lts=[%s]" % (latest_targets, lts_targets))
 
     if args.manifest is not None:
-        payload = build_manifest(specs, entries, latest_targets, lts_targets)
+        # 清单始终是全量目录（见 catalog_entries）：下游不该被本次构建范围影响
+        catalog = catalog_entries(specs, args.builder)
+        cat_latest, cat_lts = promote_targets(specs, catalog)
+        payload = build_manifest(specs, catalog, cat_latest, cat_lts)
         text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
         if args.manifest == "-":
             print(text, end="")
         else:
             with open(args.manifest, "w", encoding="utf-8") as handle:
                 handle.write(text)
-            print("清单已写入 %s（%d 个目标）" % (args.manifest, len(payload["targets"])))
+            print("清单已写入 %s（%d 个目标，全量目录）"
+                  % (args.manifest, len(payload["targets"])))
         # 同时要矩阵时（Actions 的常规用法）继续往下走，避免为了清单再解析一遍官方架构
         if not args.github_output:
             return 0
