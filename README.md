@@ -100,6 +100,7 @@ docker pull ghcr.io/yingquelou/wsl:alpine
 四元组 `distro-suite-arch-variant` 控制（只重建单个架构时，标签上其余架构由增量合并保留）。
 
 构建脚本、瘦身与包管理保证见 [docs/build.md](docs/build.md)；
+新增发行版/变体（四元组扩展）见 [docs/extending.md](docs/extending.md)；
 Actions 矩阵、四元组语义、架构解析、qemu/skopeo 依赖与发布机制见 [docs/ci.md](docs/ci.md)；
 权限配置、手动运行、核对与排障见 [docs/operations.md](docs/operations.md)；
 基础镜像与派生镜像的边界、下游仓库如何消费四元组与清单见

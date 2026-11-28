@@ -7,7 +7,8 @@ Alpine 直接使用官方 minirootfs。产物统一发布为 OCI 多架构索引
 
 | 脚本 | 用途 |
 | --- | --- |
-| `scripts/build-plan.py` | 按四元组 `distro-suite-arch-variant` 解析构建范围，输出 Actions 矩阵与下游清单（CI 的唯一清单来源） |
+| `scripts/build-plan.py` | 四元组解析的 CLI：输出构建计划、Actions 矩阵与下游清单 |
+| `scripts/buildplan/` | 解析层：`engine.py` 通用逻辑 + `specs/<distro>.py` 一发行版一文件（见 [extending.md](extending.md)） |
 | `scripts/debian-debootstrap.sh` | Debian 主线套件（trixie / bookworm / bullseye）的 rootfs |
 | `scripts/debian-mmdebstrap.sh` | Debian 主线套件的 mmdebstrap 版本 |
 | `scripts/debian-ancient.py` | Debian 归档套件（buster 及更早，含 buzz…slink），只构建 i386 |
@@ -17,7 +18,7 @@ Alpine 直接使用官方 minirootfs。产物统一发布为 OCI 多架构索引
 | `scripts/publish-rootfs.sh` | 把 rootfs tarball 合成多架构索引并推送到 GHCR |
 | `scripts/oci-rootfs-layout.py` | 生成 OCI image layout（层就是原始 tarball；`--merge` 支持增量合并） |
 | `scripts/publish-alpine-image.sh` | 下载官方 minirootfs，合成为一个多架构索引并推送 |
-| `scripts/suite-arches.py` | 从官方 Release 解析每个套件实际可用的架构 |
+| `scripts/suite-arches.py` | 从发行版 spec 声明的 Release 源解析每个套件实际可用的架构 |
 
 ## 本地构建
 

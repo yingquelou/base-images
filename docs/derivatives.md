@@ -52,12 +52,20 @@ gh run download <run-id> -n base-images
   "targets": [
     {
       "distro": "deepin",
+      "family": "deb",
       "suite": "crimson",
       "variant": "rootfs",
       "kind": "rootfs",
       "image": "ghcr.io/yingquelou/deepin:crimson",
       "tags": ["crimson"],
-      "arches": ["i386", "amd64", "arm64", "riscv64", "loong64"]
+      "arches": ["i386", "amd64", "arm64", "riscv64", "loong64"],
+      "platforms": {
+        "i386": "linux/386",
+        "amd64": "linux/amd64",
+        "arm64": "linux/arm64",
+        "riscv64": "linux/riscv64",
+        "loong64": "linux/loong64"
+      }
     }
   ],
   "aliases": { "latest": ["debian:trixie"], "lts": ["debian:bookworm"] }
@@ -66,6 +74,14 @@ gh run download <run-id> -n base-images
 
 `arches` 是官方声明、且本仓库会发布的架构集合。下游据此生成自己的矩阵，不要在脚本里
 再抄一份发行版清单——那是漂移的起点。
+
+`platforms` 是这些架构名对应的 OCI 平台串（同一个架构在不同发行版里叫法不同：
+`amd64`/`x86_64`、`arm64`/`aarch64`，`armhf` 在 Alpine 是 ARMv6 而在 Debian 是 ARMv7）。
+它和发布时写进索引的平台串同源（`scripts/buildplan/platforms.py`），下游可以直接拼
+`docker buildx build --platform`，不用自己维护翻译表。
+
+`family` 是包管理器族（`deb` / `apk`）。下游按族决定安装命令，不必按发行版名写死分支
+——新接入的 deb 系发行版会自动落进已有的派生变体，不需要改下游。
 
 ### 2. 生成派生矩阵
 

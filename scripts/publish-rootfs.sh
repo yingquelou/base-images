@@ -10,7 +10,9 @@
 # 实现方式：同一套件的 tarball 先合成一个 OCI layout（scripts/oci-rootfs-layout.py，
 # 层就是原始 rootfs tarball），再用 skopeo copy --all 推送。注册表里只会出现一个指向
 # 多架构索引的标签，不会留下 GHCR 无法单独删除的逐架构标签；镜像 CMD 与原先
-# docker import 的结果一致：debian/ubuntu 用 bash，alpine 用 sh。
+# docker import 的结果一致（默认 bash，alpine 为 sh，可用 IMAGE_SHELL 覆盖）。
+# 文件名约定是 <distro>-<suite>-<arch>-rootfs.tar[.gz]，发行版名不在这里枚举 ——
+# 新增发行版只要按这个约定命名产物即可。
 #
 # 用法（在 WSL/Linux 下，需要已 docker login ghcr.io，并安装 skopeo + python3）：
 #   scripts/publish-rootfs.sh push --dir debian
@@ -25,7 +27,8 @@
 #
 # 环境变量：REGISTRY（默认 ghcr.io）、IMAGE_OWNER（默认 yingquelou）、
 #           IMAGE_SOURCE（source 标签，默认本仓库地址）、OCI_LAYOUT_HELPER（OCI 布局
-#           辅助脚本路径）、SKOPEO（默认 skopeo）、REUSE_EXISTING=1、DRY_RUN=1 只打印命令。
+#           辅助脚本路径）、SKOPEO（默认 skopeo）、IMAGE_SHELL（覆盖导入后的 CMD 解释器）、
+#           REUSE_EXISTING=1、DRY_RUN=1 只打印命令。
 
 set -euo pipefail
 
@@ -114,7 +117,8 @@ EOF
 }
 
 # 由文件名推断 distro/suite/arch：<distro>-<suite>-<arch>-rootfs.tar[.gz]
-# debian-ancient.py 的 deb-<suite>-<arch>-rootfs.tar.gz 归到 debian。
+# 发行版名不限枚举（新发行版按约定命名即可）；debian-ancient.py 的
+# deb-<suite>-<arch>-rootfs.tar.gz 归到 debian。
 parse_tarball_name() {
     local base=${1##*/}
     case "$base" in
@@ -122,7 +126,8 @@ parse_tarball_name() {
         *.tar)    base=${base%.tar} ;;
         *) return 1 ;;
     esac
-    [[ $base =~ ^(debian|deb|ubuntu|deepin)-([a-z0-9][a-z0-9.]*)-([a-z0-9_]+)-rootfs$ ]] || return 1
+    # 发行版名不枚举：只要求小写字母/数字，suite 允许点号，arch 允许下划线
+    [[ $base =~ ^([a-z0-9]+)-([a-z0-9][a-z0-9.]*)-([a-z0-9_]+)-rootfs$ ]] || return 1
     local distro=${BASH_REMATCH[1]}
     if [ "$distro" = "deb" ]; then
         distro=debian
@@ -179,12 +184,17 @@ push_group() {
     if [ "$merge" = "1" ]; then
         merge_args+=(--merge)
     fi
+    local -a shell_args=()
+    if [ -n "${IMAGE_SHELL:-}" ]; then
+        shell_args+=(--shell "$IMAGE_SHELL")
+    fi
 
     if [ "$DRY_RUN" = "1" ]; then
         local merge_opt=""
         [ "$merge" = "1" ] && merge_opt="--merge "
-        printf '+ python3 %s --out %s --ref %s --distro %s --source %s %s%s\n' \
-            "$OCI_HELPER" "$layout" "$suite" "$distro" "$SOURCE_URL" "$merge_opt" "$*"
+        printf '+ python3 %s --out %s --ref %s --distro %s --source %s %s%s%s\n' \
+            "$OCI_HELPER" "$layout" "$suite" "$distro" "$SOURCE_URL" "$merge_opt" \
+            "${IMAGE_SHELL:+--shell $IMAGE_SHELL }" "$*"
         printf '+ %s copy --all oci:%s:%s docker://%s/%s/%s:%s\n' \
             "$SKOPEO" "$layout" "$suite" "$REGISTRY" "$OWNER" "$distro" "$suite"
         return 0
@@ -200,6 +210,7 @@ push_group() {
         --distro "$distro" \
         --source "$SOURCE_URL" \
         ${merge_args[@]+"${merge_args[@]}"} \
+        ${shell_args[@]+"${shell_args[@]}"} \
         "${arch_args[@]}"
 
     log "推送 $distro:$suite ← $(( ${#arch_args[@]} / 2 )) 个架构（单条多架构清单）"

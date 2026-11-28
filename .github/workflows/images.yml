@@ -16,10 +16,10 @@
 # 任务是“一个套件/版本”一个 job（job 内各架构串行），因此选到单个四元组时只会构建该架构；
 # 只重建部分架构时，发布脚本会把已发布索引里其余的架构合并回来，标签不会丢平台。
 #
-# 发布命名（每个套件/版本只发布一个多架构标签）：
-#   ghcr.io/yingquelou/<debian|ubuntu|deepin>:<suite>   多架构索引（本次构建 + 沿用的架构）
-#   ghcr.io/yingquelou/<debian|ubuntu>:latest    官方最新版本（动态解析；本次构建到才移动）
-#   ghcr.io/yingquelou/<debian|ubuntu>:lts       官方最新 LTS（同上）
+# 发布命名（每个套件/版本只发布一个多架构标签；<distro> 由 scripts/buildplan/specs/ 决定）：
+#   ghcr.io/yingquelou/<distro>:<suite>          多架构索引（本次构建 + 沿用的架构）
+#   ghcr.io/yingquelou/<distro>:latest           官方最新版本（动态解析；本次构建到才移动）
+#   ghcr.io/yingquelou/<distro>:lts              官方最新 LTS（同上）
 #   ghcr.io/yingquelou/alpine:<version>          含官方全部架构的多架构索引
 #   ghcr.io/yingquelou/alpine:<major.minor>      该系列最新补丁的别名
 #   ghcr.io/yingquelou/alpine:latest             仅在构建的就是官方最新稳定版时移动
@@ -34,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       distro:
-        description: 'distro：debian / ubuntu / deepin / alpine（留空=全部发行版）'
+        description: '发行版，留空=全部；取值见仓库 scripts/buildplan/specs/ 下的文件名（运行日志会打印当前清单）'
         type: string
         default: ''
       suite:
@@ -50,10 +50,9 @@ on:
         type: string
         default: ''
       builder:
-        description: 'rootfs 变体的构建器（不改变四元组，只换实现）'
-        type: choice
-        options: [debootstrap, mmdebstrap]
-        default: debootstrap
+        description: 'rootfs 变体的构建器，留空=debootstrap；可选值随发行版 spec 变化（见 --list-distros）'
+        type: string
+        default: ''
       reuse:
         description: '索引合并策略：auto=只重建部分架构时合并已发布索引；never=整体覆盖（会丢其他平台）'
         type: choice
@@ -107,8 +106,9 @@ jobs:
           MAX_JOBS: '20'
         run: |
           set -euo pipefail
-          args=(--builder "$BUILDER" --reuse "$REUSE" --github-output
+          args=(--reuse "$REUSE" --github-output
                 --manifest "$RUNNER_TEMP/base-images.json")
+          if [ -n "$BUILDER" ]; then args+=(--builder "$BUILDER"); fi
           if [ -n "$DISTRO" ];  then args+=(--distro "$DISTRO"); fi
           if [ -n "$SUITE" ];   then args+=(--suite "$SUITE"); fi
           if [ -n "$ARCH" ];    then args+=(--arch "$ARCH"); fi
@@ -116,6 +116,10 @@ jobs:
           if [ "$CONFIRM" = "true" ]; then args+=(--confirm); fi
           python3 scripts/build-plan.py "${args[@]}" | tee plan.txt
           {
+            echo "### 已注册的发行版"
+            echo '```'
+            python3 scripts/build-plan.py --list-distros
+            echo '```'
             echo "### 构建计划"
             echo '```'
             cat plan.txt
@@ -134,8 +138,8 @@ jobs:
           path: ${{ runner.temp }}/base-images.json
           retention-days: 30
 
-  # Debian / Ubuntu：一个套件一个 job，套件内各架构串行（debootstrap 本身不支持并行，
-  # 串行也让失败定位和重跑更清楚）
+  # rootfs 管线（Debian / Ubuntu / deepin …）：一个套件一个 job，套件内各架构串行
+  # （debootstrap/mmdebstrap 本身不支持并行，串行也让失败定位和重跑更清楚）
   build-rootfs:
     needs: plan
     if: ${{ needs.plan.outputs.rootfs_count != '0' }}
@@ -165,8 +169,12 @@ jobs:
           # Ubuntu 26.04 起 qemu-user-static 变成虚拟包，由 qemu-user-binfmt 提供；
           # 后者依赖 qemu-user 的静态二进制，并带 mipsel/ppc 等 setup-qemu 未覆盖的
           # /usr/lib/binfmt.d 定义。
-          sudo apt-get install -y debootstrap mmdebstrap debian-archive-keyring \
-            ubuntu-keyring qemu-user-binfmt skopeo
+          # 通用构建依赖 + 发行版自带系统包（matrix.deps，例如自己的 keyring）。
+          # 新增发行版只需要在 spec 里声明 ci_packages，不用改这里
+          sudo apt-get install -y debootstrap mmdebstrap qemu-user-binfmt skopeo
+          if [ -n "${{ matrix.deps }}" ]; then
+            sudo apt-get install -y ${{ matrix.deps }}
+          fi
           sudo systemctl restart systemd-binfmt || true
           # systemd 不可用时的兜底：直接注册缺失的处理器（已存在的跳过，避免与 setup-qemu 冲突）
           for conf in /usr/lib/binfmt.d/qemu-*.conf; do
@@ -263,11 +271,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-${{ matrix.distro }}-${{ matrix.suite }}
-          # 只上传构建日志；rootfs tar.gz 不作为 artifact 保留
-          path: |
-            debian/logs/**
-            ubuntu/logs/**
-            deepin/logs/**
+          # 只上传构建日志；rootfs tar.gz 不作为 artifact 保留。
+          # 路径按“一发行版一目录”的约定拼，新增发行版不需要改这里
+          path: ${{ matrix.distro }}/logs/**
           if-no-files-found: ignore
           retention-days: 7
 

@@ -1,43 +1,34 @@
 #!/usr/bin/env python3
-"""解析某个 Debian/Ubuntu 套件官方实际提供的架构集合。
+"""解析某个套件的官方实际架构集合。
 
-数据来源是官方发布源的 Release 文件里的 `Architectures:` 字段（与
-dists/<suite>/binary-<arch> 目录一一对应）：
+数据来源由各发行版的 spec 声明（`scripts/buildplan/specs/<distro>.py` 的
+`release_sources`），本脚本只做「取 Release → 读 Architectures → 过滤」这件事：
 
   Debian  https://deb.debian.org/debian/dists/<suite>/Release
   Ubuntu  https://archive.ubuntu.com/ubuntu/dists/<suite>/Release
           https://ports.ubuntu.com/ubuntu-ports/dists/<suite>/Release（合并取并集）
   deepin  https://community-packages.deepin.com/beige/dists/<suite>/Release
-          （apricot 在 /deepin 路径下，见 DEEPIN_REPOS）
+          （apricot 在 /deepin 路径下，映射在 deepin spec 里）
 
+不靠 Release 声明架构的发行版（Alpine 用官方发布源）由 spec 的 arches_for 负责。
 只有“现代套件”（官方仍在提供的发布线）才做完整的官方架构解析；古早归档套件
 按项目约定只构建实际仍可获取的 amd64/i386，不做额外折腾，由 --legacy 标记。
 
 用法：
   python3 scripts/suite-arches.py --distro debian --suite trixie --modern
   python3 scripts/suite-arches.py --distro ubuntu --suite trusty --modern
+  python3 scripts/suite-arches.py --distro deepin --suite crimson --modern
   python3 scripts/suite-arches.py --distro debian --suite buster --legacy
 """
 
 import argparse
+import os
 import sys
 import urllib.request
 
-SOURCES = {
-    "debian": ["https://deb.debian.org/debian/dists/{suite}/Release"],
-    "ubuntu": [
-        "https://archive.ubuntu.com/ubuntu/dists/{suite}/Release",
-        "https://ports.ubuntu.com/ubuntu-ports/dists/{suite}/Release",
-    ],
-}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# deepin 的仓库路径与 suite 名不是一一对应（/beige 下同时有 beige 与 crimson），
-# 所以单独列一组“套件 → 仓库根”的映射，而不是统一模板。
-DEEPIN_REPOS = {
-    "apricot": "https://community-packages.deepin.com/deepin",   # 20.x
-    "beige": "https://community-packages.deepin.com/beige",      # 23
-    "crimson": "https://community-packages.deepin.com/beige",    # 25
-}
+from buildplan.specs import load_specs  # noqa: E402
 
 # 归档套件的降级覆盖：只构建官方归档里仍可下载的 amd64/i386
 LEGACY_ARCHES = ["amd64", "i386"]
@@ -70,16 +61,11 @@ def parse_architectures(text):
     return []
 
 
-def sources_for(distro, suite):
-    if distro == "deepin":
-        root = DEEPIN_REPOS.get(suite)
-        return ["%s/dists/%s/Release" % (root, suite)] if root else []
-    return [template.format(suite=suite) for template in SOURCES[distro]]
-
-
-def official_arches(distro, suite):
+def official_arches(spec, suite):
+    if spec.release_sources is None:
+        return list(spec.arches_for(suite, True) or [])
     arches = []
-    for url in sources_for(distro, suite):
+    for url in spec.release_sources(suite):
         for arch in parse_architectures(fetch(url)):
             if arch == "all":
                 continue
@@ -93,8 +79,9 @@ def official_arches(distro, suite):
 
 
 def main(argv):
+    specs = {spec.name: spec for spec in load_specs()}
     parser = argparse.ArgumentParser(description="输出套件官方架构集合")
-    parser.add_argument("--distro", required=True, choices=sorted(set(SOURCES) | {"deepin"}))
+    parser.add_argument("--distro", required=True, choices=sorted(specs))
     parser.add_argument("--suite", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--modern", action="store_true",
@@ -106,7 +93,7 @@ def main(argv):
     if args.legacy:
         arches = list(LEGACY_ARCHES)
     else:
-        arches = official_arches(args.distro, args.suite)
+        arches = official_arches(specs[args.distro], args.suite)
         if not arches:
             print("ERROR: 没有解析到 %s/%s 的官方架构" % (args.distro, args.suite),
                   file=sys.stderr)

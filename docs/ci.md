@@ -33,7 +33,7 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
 
 | 输入 | 说明 |
 | --- | --- |
-| `distro` | `debian` / `ubuntu` / `deepin` / `alpine`，留空=全部 |
+| `distro` | 留空=全部；取值见 `python3 scripts/build-plan.py --list-distros`（当前是 Debian / Ubuntu / deepin / Alpine） |
 | `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`deepin:crimson`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版 |
 | `arch` | 架构名，留空=官方该套件的全部架构 |
 | `variant` | `rootfs` / `minirootfs` / `wsl`，留空=全部 |
@@ -42,13 +42,24 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
 | `publish` | 关掉时只构建、上传日志，不推注册表 |
 | `confirm` | 计划超过护栏（默认 20 个任务）时必须勾选 |
 
-## 范围解析：`scripts/build-plan.py`
+## 范围解析：`scripts/buildplan/`
 
-工作流不做任何清单维护，只把四个输入交给这一个脚本：
+工作流不做任何清单维护，只把四个输入交给 `scripts/build-plan.py`（薄 CLI）。解析层拆成：
+
+| 位置 | 职责 |
+| --- | --- |
+| `scripts/buildplan/api.py` | `Spec` / `Variant` / `Target` 类型，套件清单、官方架构、别名等公共工具 |
+| `scripts/buildplan/engine.py` | 通用解析：四维过滤、护栏、架构解析、矩阵、下游清单 |
+| `scripts/buildplan/specs/<distro>.py` | **一发行版一文件**，自动发现；新增发行版只加文件 |
+
+因此引擎里不出现任何具体发行版名：套件来源、架构来源、别名策略、CI 额外依赖都是发行版
+自己声明的。新增发行版用 `python3 scripts/new-distro.py --name <distro>` 生成骨架，用
+`python3 scripts/build-plan.py --doctor` 自检，细节见 [extending.md](extending.md)。
 
 - 套件清单从构建脚本自身读（`LIST_SUITES=1` / `--list-suites`），不会与脚本漂移。
-- 架构取自 `scripts/suite-arches.py`（官方 `Release` 的 `Architectures:`）。deepin 的仓库
-  路径与套件名不是一一对应（`/beige` 下同时有 `beige` 与 `crimson`），脚本里显式列了映射。
+- 架构取自 `scripts/suite-arches.py`（官方 `Release` 的 `Architectures:`），来源 URL 由各
+  发行版 spec 的 `release_sources` 声明。deepin 的仓库路径与套件名不是一一对应
+  （`/beige` 下同时有 `beige` 与 `crimson`），映射就写在 deepin spec 里。
   Alpine 只有 `--arch` 点名时才在计划阶段校验该架构；不点名时把“官方全集”交给发布脚本在
   下载前现查，避免计划阶段的 HEAD 抖动导致少构建一个架构。
 - 未知取值直接报错并列出可选值，不做“猜一个”的降级。

@@ -7,8 +7,8 @@ GHCR 不允许单独删除被索引引用的清单，先推 <tag>-<arch> 再合�
 docker import 的输入完全一致），再用 skopeo copy --all 推送，注册表里只会出现
 一个指向多架构索引的标签。
 
-每个架构生成一个 manifest（config 里的 Cmd 与 docker import 的结果对齐：
-debian/ubuntu 为 ["/bin/sh","-c","bash"]，alpine 为 ["/bin/sh","-c","sh"]），
+每个架构生成一个 manifest（config 里的 Cmd 与 docker import 的结果对齐：默认
+["/bin/sh","-c","bash"]，alpine 为 ["/bin/sh","-c","sh"]，其它发行版用 --shell 指定），
 顶层 index.json 用一个带 ref.name 注解的索引描述符指向它们。
 
 用法：
@@ -41,46 +41,9 @@ DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
 INDEX_TYPES = (OCI_INDEX, DOCKER_LIST)
 REF_NAME = "org.opencontainers.image.ref.name"
 
-# 架构名 → (os, 平台架构, variant)。未知架构按原名作为平台架构名。
-PLATFORMS = {
-    "amd64": ("linux", "amd64", ""),
-    "x86_64": ("linux", "amd64", ""),
-    "i386": ("linux", "386", ""),
-    # 决策 E：新构建的 x86 统一用标准 linux/386，旧的 alpine:3.24.2-x86 保持原样
-    "x86": ("linux", "386", ""),
-    "arm64": ("linux", "arm64", ""),
-    "aarch64": ("linux", "arm64", ""),
-    # Debian/Ubuntu 的 armhf 是 ARMv7 硬浮点；Alpine 的 armhf 是 ARMv6（见 platform_for）
-    "armhf": ("linux", "arm", "v7"),
-    "armv7": ("linux", "arm", "v7"),
-    "armel": ("linux", "arm", "v5"),
-    "arm": ("linux", "arm", "v5"),
-    "mips": ("linux", "mips", ""),
-    "mipsel": ("linux", "mipsle", ""),
-    "mips64el": ("linux", "mips64le", ""),
-    "powerpc": ("linux", "ppc", ""),
-    "ppc64": ("linux", "ppc64", ""),
-    "ppc64el": ("linux", "ppc64le", ""),
-    "ppc64le": ("linux", "ppc64le", ""),
-    "s390": ("linux", "s390", ""),
-    "s390x": ("linux", "s390x", ""),
-    "riscv64": ("linux", "riscv64", ""),
-    "alpha": ("linux", "alpha", ""),
-    "hppa": ("linux", "parisc", ""),
-    "m68k": ("linux", "m68k", ""),
-    "sh4": ("linux", "sh", ""),
-    "sparc": ("linux", "sparc", ""),
-    "sparc64": ("linux", "sparc64", ""),
-    "ia64": ("linux", "ia64", ""),
-    "loong64": ("linux", "loong64", ""),
-    "loongarch64": ("linux", "loongarch64", ""),
-    "x32": ("linux", "amd64", "x32"),
-}
-
-# Alpine 官方 armhf 目标是 ARMv6，与 Debian/Ubuntu 的 armhf（ARMv7）不同
-ALPINE_PLATFORMS = {
-    "armhf": ("linux", "arm", "v6"),
-}
+# 架构名 → OCI 平台串的唯一来源在 buildplan/platforms.py（构建计划也要用它出清单）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from buildplan.platforms import platform_for  # noqa: E402
 
 TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 
@@ -92,12 +55,6 @@ def fail(message):
 
 def dumps(obj):
     return json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
-
-
-def platform_for(arch, distro):
-    if distro == "alpine" and arch in ALPINE_PLATFORMS:
-        return ALPINE_PLATFORMS[arch]
-    return PLATFORMS.get(arch, ("linux", arch, ""))
 
 
 def write_blob(out, data):
@@ -225,7 +182,7 @@ def existing_descriptors(out, ref):
     return kept
 
 
-def build_manifest(out, arch, tarball, distro, source):
+def build_manifest(out, arch, tarball, distro, source, shell=None):
     os_name, oci_arch, variant = platform_for(arch, distro)
     if not os.path.isfile(tarball):
         fail("找不到 tarball：%s" % tarball)
@@ -235,7 +192,10 @@ def build_manifest(out, arch, tarball, distro, source):
     uncompressed_digest = diff_id(tarball, compressed)
     created = created_time(tarball)
 
-    cmd = ["/bin/sh", "-c", "sh" if distro == "alpine" else "bash"]
+    # 默认 debian 系用 bash、alpine 用 sh；其它发行版可用 --shell 覆盖，
+    # 因此新增发行版不需要改这里的枚举
+    interpreter = shell or ("sh" if distro == "alpine" else "bash")
+    cmd = ["/bin/sh", "-c", interpreter]
     config = {
         "created": created,
         "architecture": oci_arch,
@@ -290,8 +250,11 @@ def main(argv):
     )
     parser.add_argument("--out", required=True, help="输出目录（会被当作 OCI layout 根目录）")
     parser.add_argument("--ref", required=True, help="布局内的引用名，即要推送的标签名")
-    parser.add_argument("--distro", required=True, choices=["debian", "ubuntu", "deepin", "alpine"],
-                        help="决定导入后的 CMD：debian/ubuntu/deepin=bash，alpine=sh")
+    parser.add_argument("--distro", required=True,
+                        help="发行版名（镜像名的一部分，也是 distro spec 的名字）；"
+                             "只影响默认 CMD：alpine=sh，其余=bash")
+    parser.add_argument("--shell", default="",
+                        help="覆盖导入后的 CMD 解释器（默认 alpine=sh，其余=bash）")
     parser.add_argument("--source", default="https://github.com/yingquelou/docker-images",
                         help="org.opencontainers.image.source 标签值")
     parser.add_argument("--arch", action="append", default=[], metavar="ARCH=PATH",
@@ -333,7 +296,8 @@ def main(argv):
 
     descriptors = []
     for arch, tarball in sorted(entries):
-        descriptors.append(build_manifest(out, arch, tarball, args.distro, args.source))
+        descriptors.append(build_manifest(out, arch, tarball, args.distro, args.source,
+                                          args.shell or None))
 
     replaced = {platform_key(item["platform"]) for item in descriptors}
     kept = [item for item in carried if platform_key(item["platform"]) not in replaced]
