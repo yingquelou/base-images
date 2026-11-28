@@ -290,8 +290,8 @@ def main(argv):
     )
     parser.add_argument("--out", required=True, help="输出目录（会被当作 OCI layout 根目录）")
     parser.add_argument("--ref", required=True, help="布局内的引用名，即要推送的标签名")
-    parser.add_argument("--distro", required=True, choices=["debian", "ubuntu", "alpine"],
-                        help="决定导入后的 CMD：debian/ubuntu=bash，alpine=sh")
+    parser.add_argument("--distro", required=True, choices=["debian", "ubuntu", "deepin", "alpine"],
+                        help="决定导入后的 CMD：debian/ubuntu/deepin=bash，alpine=sh")
     parser.add_argument("--source", default="https://github.com/yingquelou/docker-images",
                         help="org.opencontainers.image.source 标签值")
     parser.add_argument("--arch", action="append", default=[], metavar="ARCH=PATH",

@@ -17,13 +17,16 @@
 # 只重建部分架构时，发布脚本会把已发布索引里其余的架构合并回来，标签不会丢平台。
 #
 # 发布命名（每个套件/版本只发布一个多架构标签）：
-#   ghcr.io/yingquelou/<debian|ubuntu>:<suite>   多架构索引（本次构建 + 沿用的架构）
+#   ghcr.io/yingquelou/<debian|ubuntu|deepin>:<suite>   多架构索引（本次构建 + 沿用的架构）
 #   ghcr.io/yingquelou/<debian|ubuntu>:latest    官方最新版本（动态解析；本次构建到才移动）
 #   ghcr.io/yingquelou/<debian|ubuntu>:lts       官方最新 LTS（同上）
 #   ghcr.io/yingquelou/alpine:<version>          含官方全部架构的多架构索引
 #   ghcr.io/yingquelou/alpine:<major.minor>      该系列最新补丁的别名
 #   ghcr.io/yingquelou/alpine:latest             仅在构建的就是官方最新稳定版时移动
 #   ghcr.io/yingquelou/wsl:alpine                基于 alpine:latest 的 WSL 镜像（amd64）
+#
+# plan job 同时产出一份 base-images.json（基础镜像清单：镜像引用 + 架构），供下游派生
+# 仓库（gcc/python 等）消费；本仓库不构建派生变体，契约见 docs/derivatives.md。
 
 name: images
 
@@ -31,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       distro:
-        description: 'distro：debian / ubuntu / alpine（留空=全部发行版）'
+        description: 'distro：debian / ubuntu / deepin / alpine（留空=全部发行版）'
         type: string
         default: ''
       suite:
@@ -104,7 +107,8 @@ jobs:
           MAX_JOBS: '20'
         run: |
           set -euo pipefail
-          args=(--builder "$BUILDER" --reuse "$REUSE" --github-output)
+          args=(--builder "$BUILDER" --reuse "$REUSE" --github-output
+                --manifest "$RUNNER_TEMP/base-images.json")
           if [ -n "$DISTRO" ];  then args+=(--distro "$DISTRO"); fi
           if [ -n "$SUITE" ];   then args+=(--suite "$SUITE"); fi
           if [ -n "$ARCH" ];    then args+=(--arch "$ARCH"); fi
@@ -116,7 +120,19 @@ jobs:
             echo '```'
             cat plan.txt
             echo '```'
+            echo "### 基础镜像清单（下游派生仓库用）"
+            echo '```json'
+            cat "$RUNNER_TEMP/base-images.json"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # 下游派生仓库（gcc/python 等）可以直接下载这份清单，不用重新解析官方架构
+      - name: Upload base image manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-images
+          path: ${{ runner.temp }}/base-images.json
+          retention-days: 30
 
   # Debian / Ubuntu：一个套件一个 job，套件内各架构串行（debootstrap 本身不支持并行，
   # 串行也让失败定位和重跑更清楚）
@@ -251,6 +267,7 @@ jobs:
           path: |
             debian/logs/**
             ubuntu/logs/**
+            deepin/logs/**
           if-no-files-found: ignore
           retention-days: 7
 

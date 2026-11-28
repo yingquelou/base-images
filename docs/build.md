@@ -1,18 +1,19 @@
 # 构建与本地发布
 
-本仓库有两条构建线：Debian / Ubuntu rootfs 由 debootstrap 或 mmdebstrap 生成；Alpine 直接使用官方
-minirootfs。产物统一发布为 OCI 多架构索引。
+本仓库有两条构建线：Debian / Ubuntu / deepin 的 rootfs 由 debootstrap 或 mmdebstrap 生成；
+Alpine 直接使用官方 minirootfs。产物统一发布为 OCI 多架构索引。
 
 ## 脚本
 
 | 脚本 | 用途 |
 | --- | --- |
-| `scripts/build-plan.py` | 按四元组 `distro-suite-arch-variant` 解析构建范围，输出 Actions 矩阵（CI 的唯一清单来源） |
+| `scripts/build-plan.py` | 按四元组 `distro-suite-arch-variant` 解析构建范围，输出 Actions 矩阵与下游清单（CI 的唯一清单来源） |
 | `scripts/debian-debootstrap.sh` | Debian 主线套件（trixie / bookworm / bullseye）的 rootfs |
 | `scripts/debian-mmdebstrap.sh` | Debian 主线套件的 mmdebstrap 版本 |
 | `scripts/debian-ancient.py` | Debian 归档套件（buster 及更早，含 buzz…slink），只构建 i386 |
 | `scripts/ubuntu-debootstrap.sh` | Ubuntu 套件（含归档套件）的 rootfs |
 | `scripts/ubuntu-mmdebstrap.sh` | Ubuntu 主线套件的 mmdebstrap 版本 |
+| `scripts/deepin-mmdebstrap.sh` | deepin 套件（crimson / beige / apricot）的 rootfs |
 | `scripts/publish-rootfs.sh` | 把 rootfs tarball 合成多架构索引并推送到 GHCR |
 | `scripts/oci-rootfs-layout.py` | 生成 OCI image layout（层就是原始 tarball；`--merge` 支持增量合并） |
 | `scripts/publish-alpine-image.sh` | 下载官方 minirootfs，合成为一个多架构索引并推送 |
@@ -21,9 +22,10 @@ minirootfs。产物统一发布为 OCI 多架构索引。
 ## 本地构建
 
 ```bash
-# 只构建 rootfs（产物在 ./debian、./ubuntu，日志在同级 logs/）
+# 只构建 rootfs（产物在 ./debian、./ubuntu、./deepin，日志在同级 logs/）
 ONLY="trixie buster" ARCHES="amd64 i386" bash scripts/debian-debootstrap.sh
 ONLY="noble jammy"   ARCHES="amd64 i386" bash scripts/ubuntu-debootstrap.sh
+ONLY="crimson"       ARCHES="amd64 arm64" bash scripts/deepin-mmdebstrap.sh
 
 # Debian 归档套件（i386）
 sudo env ONLY="buster" ARCHES="i386" python3 scripts/debian-ancient.py
@@ -34,6 +36,13 @@ scripts/publish-alpine-image.sh
 
 构建脚本支持 `ONLY`（套件过滤）、`ARCHES`（架构过滤）、`LIST_SUITES=1` / `--list-suites`
 （只打印套件清单，供 CI 生成矩阵）、`LIST_MODERN=1`（只打印主线套件）。
+
+deepin 只有 mmdebstrap 版：debootstrap 的套件脚本按代号索引，而 `crimson` / `bartholomea`
+在 Debian 的脚本表里是 PureOS / Tanglu 的代号，与 deepin 无关，伪造副本会随 debootstrap
+版本漂移。deepin 的仓库路径与套件名也不是一一对应（`/beige` 下同时有 `beige` 与
+`crimson`，`apricot` 在 `/deepin` 下），脚本里显式列了映射，可用
+`DEEPIN_MIRROR_<SUITE>` 覆盖。默认不校验签名（deepin 没有稳定的 keyring 分发路径，
+源用 `[trusted=yes]`，传输仍有 TLS）；需要校验时用 `DEEPIN_KEYRING=/path/x.gpg`。
 
 ## 构建范围预览
 
@@ -55,6 +64,7 @@ python3 scripts/build-plan.py --distro alpine            # 最新稳定版 minir
 docker login ghcr.io
 scripts/publish-rootfs.sh all --dir debian --latest debian:trixie --lts debian:bookworm
 scripts/publish-rootfs.sh all --dir ubuntu --latest ubuntu:resolute --lts ubuntu:resolute
+scripts/publish-rootfs.sh all --dir deepin            # deepin 没有 latest/lts 别名
 DRY_RUN=1 scripts/publish-rootfs.sh all --dir debian   # 只预览命令
 
 # 只重建了部分架构：先把已发布索引合并回来再推，避免标签丢平台
@@ -92,6 +102,11 @@ rootfs 构建阶段只清理缓存、文档、语言包和临时文件，保证�
 - 非本机架构通过 qemu-user binfmt 模拟；CI 里由 `docker/setup-qemu-action` 与
   `qemu-user-binfmt` 提供。
 - Ubuntu 非 amd64/i386 架构走 `ports.ubuntu.com`（可用 `UBUNTU_PORTS_MIRROR` 覆盖）。
+- deepin 的架构由 `community-packages.deepin.com` 的 Release 决定（crimson/beige 为
+  `i386 amd64 arm64 riscv64 loong64`，apricot 只有 `amd64 i386`）；riscv64/loong64 需要
+  qemu-user 对应的静态二进制，CI 的 `qemu-user-binfmt` 已包含。
+- deepin 站点不支持 `HEAD` 请求（返回 404），探测架构必须用 `GET`；`suite-arches.py` 与
+  构建脚本都按这个约定写。
 - warty / hoary 的 i386 是 2004–2005 年的 glibc，在新内核上会触发 ld.so 断言；Ubuntu 26.04 的
   qemu-user 不再带 i386 目标，CI 会临时下载 Debian bookworm 的 `qemu-i386-static` 并注册 binfmt，
   构建完成后撤销。这两个套件的 i386 因此明显慢于其他架构。

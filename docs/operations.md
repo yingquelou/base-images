@@ -39,14 +39,18 @@ gh workflow run images.yml -f distro=debian -f suite=trixie -f publish=false
 # 全量（两个发行版 + Alpine，必须显式确认）
 gh workflow run images.yml -f confirm=true
 
-# 换构建器（只影响 rootfs 变体，不改变四元组）
+# 换构建器（只影响 rootfs 变体，不改变四元组；deepin 固定 mmdebstrap）
 gh workflow run images.yml -f distro=debian -f suite=bookworm -f builder=mmdebstrap
+
+# deepin 单个四元组（arm64；deepin 的 latest/lts 不存在，只有套件标签）
+gh workflow run images.yml -f distro=deepin -f suite=crimson -f arch=arm64
 
 # 救急：不要合并已发布索引，直接用本次构建的架构覆盖标签（其余平台会消失）
 gh workflow run images.yml -f distro=debian -f suite=bookworm -f arch=arm64 -f reuse=never
 ```
 
-`plan` job 会在 run summary 里打印本次到底构建哪几个四元组、各自多少个架构；范围超过 20 个
+`plan` job 会在 run summary 里打印本次到底构建哪几个四元组、各自多少个架构，并附上
+`base-images.json`（下游派生仓库用的基础镜像清单，同时作为 artifact 上传）；范围超过 20 个
 任务时会直接失败并列出目标，此时要么缩小四元组，要么加 `confirm=true`。
 
 失败后优先用 Actions 的「Re-run failed jobs」，只重跑失败套件；归档源限流通常重跑即可恢复。
@@ -84,6 +88,10 @@ docker run --rm ghcr.io/yingquelou/alpine:3.24.4 sh -c 'apk update && apk add he
 | warty/hoary i386 `Inconsistency detected by ld.so … _dl_sysinfo_dso` | 2004–2005 年的 glibc 与新内核不兼容 | 已用 Debian `qemu-i386-static` 注册 binfmt，慢但可用 |
 | 归档套件失败 | `archive.debian.org` / 旧 Ubuntu 归档限流或 Release 过期 | 重跑对应套件 job |
 | `latest`/`lts` 没动 | 目标官方版本本次没有构建 | 别名只给本次构建到的套件；构建对应套件后才会前进 |
+| deepin 构建报 404（`dists/<suite>/Release`） | 仓库路径与套件名不是一一对应：`crimson`/`beige` 在 `/beige` 下，`apricot` 在 `/deepin` 下 | 用脚本内置映射；要换镜像站时设 `DEEPIN_MIRROR_CRIMSON=…` |
+| deepin 架构探测返回 404 | 该站点不支持 `HEAD` | 用 `GET`（`suite-arches.py` 与构建脚本都已这样实现） |
+| deepin 构建时 `NO_PUBKEY` / 签名校验失败 | 默认就用 `[trusted=yes]`（deepin 没有稳定的 keyring 分发路径） | 若要校验，从 pool 取 `deepin-keyring` 解出 gpg，用 `DEEPIN_KEYRING=/path/x.gpg` |
+| deepin arm64/riscv64/loong64 构建很慢 | 全程 qemu-user 模拟（dpkg postinst 里的 perl 尤其慢） | 正常现象；单套件单架构通常 10–30 分钟 |
 
 ## 冻结标签
 

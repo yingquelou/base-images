@@ -122,7 +122,7 @@ parse_tarball_name() {
         *.tar)    base=${base%.tar} ;;
         *) return 1 ;;
     esac
-    [[ $base =~ ^(debian|deb|ubuntu)-([a-z0-9][a-z0-9.]*)-([a-z0-9_]+)-rootfs$ ]] || return 1
+    [[ $base =~ ^(debian|deb|ubuntu|deepin)-([a-z0-9][a-z0-9.]*)-([a-z0-9_]+)-rootfs$ ]] || return 1
     local distro=${BASH_REMATCH[1]}
     if [ "$distro" = "deb" ]; then
         distro=debian

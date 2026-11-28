@@ -6,7 +6,7 @@ push 到 master 不再自动构建或发布任何镜像。
 ## 控制单位：四元组
 
 仓库只管理“基本镜像 / Linux 分发本身”，python、gcc 这类基于基本镜像的派生变体不在
-范围内。一次运行的构建范围由四元组决定：
+范围内（边界与下游契约见 [derivatives.md](derivatives.md)）。一次运行的构建范围由四元组决定：
 
 ```
 <distro>-<suite/version>-<arch>-<variant>
@@ -20,18 +20,21 @@ push 到 master 不再自动构建或发布任何镜像。
 | `debian` | `bookworm` | `arm64` | — | 该套件该架构的全部变体 |
 | `debian` | `bookworm` | — | — | 该套件的全部官方架构 |
 | `debian` | — | — | — | Debian 全部套件 |
-| — | — | — | — | 全量（62 个套件 + Alpine），必须勾 `confirm` |
+| — | — | — | — | 全量（65 个 rootfs 套件 + Alpine），必须勾 `confirm` |
 
-变体当前取值：`rootfs`（Debian / Ubuntu）、`minirootfs`（Alpine 官方 minirootfs）、
+变体当前取值：`rootfs`（Debian / Ubuntu / deepin）、`minirootfs`（Alpine 官方 minirootfs）、
 `wsl`（基于 `alpine:latest` 的 WSL 镜像，只有 amd64）。`builder`（debootstrap /
-mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现。
+mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现（deepin 固定 mmdebstrap）。
+
+派生变体（`gcc`、`python` 等）不在这里构建：传进 `--variant` 会明确报错并指向
+`docs/derivatives.md`，不会被当成“写错的变体名”。
 
 ## 输入
 
 | 输入 | 说明 |
 | --- | --- |
-| `distro` | `debian` / `ubuntu` / `alpine`，留空=全部 |
-| `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版 |
+| `distro` | `debian` / `ubuntu` / `deepin` / `alpine`，留空=全部 |
+| `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`deepin:crimson`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版 |
 | `arch` | 架构名，留空=官方该套件的全部架构 |
 | `variant` | `rootfs` / `minirootfs` / `wsl`，留空=全部 |
 | `builder` | `debootstrap` / `mmdebstrap`，只影响 rootfs 变体的实现 |
@@ -44,15 +47,19 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
 工作流不做任何清单维护，只把四个输入交给这一个脚本：
 
 - 套件清单从构建脚本自身读（`LIST_SUITES=1` / `--list-suites`），不会与脚本漂移。
-- 架构取自 `scripts/suite-arches.py`（官方 `Release` 的 `Architectures:`）。Alpine 只有
-  `--arch` 点名时才在计划阶段校验该架构；不点名时把“官方全集”交给发布脚本在下载前现查，
-  避免计划阶段的 HEAD 抖动导致少构建一个架构。
+- 架构取自 `scripts/suite-arches.py`（官方 `Release` 的 `Architectures:`）。deepin 的仓库
+  路径与套件名不是一一对应（`/beige` 下同时有 `beige` 与 `crimson`），脚本里显式列了映射。
+  Alpine 只有 `--arch` 点名时才在计划阶段校验该架构；不点名时把“官方全集”交给发布脚本在
+  下载前现查，避免计划阶段的 HEAD 抖动导致少构建一个架构。
 - 未知取值直接报错并列出可选值，不做“猜一个”的降级。
 - 护栏：解析出的任务数超过 `MAX_JOBS`（默认 20）且没有 `confirm` 时，在**请求官方架构之前**
   就失败，避免一次误触发跑 60 多个 job。
 - `latest` / `lts` 只给本次真的构建到的套件生成别名（`dists/stable`、`dists/oldstable`、
-  `meta-release`、`meta-release-lts`），不会每天做几次“目标不存在”的空操作。
-- 输出两份矩阵（rootfs / alpine）与一份人类可读计划；计划同时写进 Actions 的 run summary。
+  `meta-release`、`meta-release-lts`），不会每天做几次“目标不存在”的空操作；deepin 没有
+  这两个别名（官方只有一条发布线）。
+- 输出两份矩阵（rootfs / alpine）、一份人类可读计划，以及一份给下游仓库的
+  `base-images.json`（`--manifest`，见 [derivatives.md](derivatives.md)）。计划与清单同时
+  写进 Actions 的 run summary，清单另作为 `base-images` artifact 保留 30 天。
 
 ## 任务
 
@@ -63,7 +70,7 @@ plan ─┬─ build-rootfs（矩阵：每套件一个 job，job 内架构串行
 ```
 
 - `build-rootfs`：`debootstrap`/`mmdebstrap` 构建 + `publish-rootfs.sh push`；远古套件
-  （buzz…slink）走 `debian-ancient.py`。超时 360 分钟。
+  （buzz…slink）走 `debian-ancient.py`，deepin 走 `deepin-mmdebstrap.sh`。超时 360 分钟。
 - `build-alpine`：`minirootfs` 用 `publish-alpine-image.sh` 下载官方 tarball 后合索引；
   `wsl` 用 `docker/build-push-action`（`provenance: false`）。同一次运行里同时重建基础镜像
   与 `wsl` 时，`wsl` 可能先拉到旧的 `alpine:latest`；需要严格先后时跑两次。
@@ -105,7 +112,7 @@ plan ─┬─ build-rootfs（矩阵：每套件一个 job，job 内架构串行
   warty/hoary 的 i386 额外用 Debian 的 `qemu-i386-static`（条件里同时要求本次确实构建 i386）。
 - 缓存：`debootstrap` 的下载缓存按 `distro-suite-架构-hash(scripts)` 缓存；Alpine 没有编译
   环节（下载约 20 MB），不占 Actions 缓存配额。
-- artifact：只上传 `*/logs/**`，不保留 rootfs tarball。
+- artifact：只上传 `*/logs/**` 与 `base-images.json`，不保留 rootfs tarball。
 
 ## 与旧流程的差异
 
@@ -115,12 +122,21 @@ plan ─┬─ build-rootfs（矩阵：每套件一个 job，job 内架构串行
   新增 `confirm`。
 - 默认不再是全量：默认必须给足维度；真正的全量需要显式 `confirm`。
 - 部分架构重建不再丢平台（增量合并）。
+- 新增 deepin 发行版（crimson / beige / apricot），固定 mmdebstrap，没有 latest/lts 别名。
+- 新增 `base-images.json`：把“基础镜像清单”从“构建矩阵”里分出来，下游派生仓库可以只消费
+  清单、不重跑解析（`--manifest` 可本地生成）。
 
 ## 实测记录
 
 - 全量 `rootfs-images`（2026-11-18，旧工作流）：prepare + 62 个 build job + merge，
   单次运行 64/64 全部成功，墙钟 38 分 53 秒。
 - 单套件 bookworm：9 架构索引，压缩层 31.63 MB，解包 94.5 MB，`apt update` / `apt install` 正常。
+- deepin crimson（2026-11-28，本地）：`--variant=minbase` 产物 amd64 36.3 MB / arm64 约 50 MB
+  （压缩），单层 gzip，`config.Cmd` 为 bash；rootfs 为 merged-usr（`/bin → usr/bin`），
+  `/bin/sh → dash`，glibc 2.38-6deepin31、apt 2.8.4，chroot 内 `uname -m` 与 `apt` 均正常。
+  amd64 原生构建约 80 秒；arm64 走 qemu-user 约 10 分钟（dpkg postinst 里的 perl 是瓶颈）。
+- deepin 官方站点的 `HEAD` 返回 404，架构探测必须用 `GET`；crimson/beige 的 Release 声明
+  `i386 amd64 arm64 riscv64 loong64`，apricot（20.x）只有 `amd64 i386`。
 - 全量运行中镜像偶发 502（aliyun 的单个 deb）；脚本会清理并重试该架构，最多 2 次。
 - 增量合并（本地布局验证）：两架构布局补建第三架构后为 3 条平台条目；重建同名架构时只替换
   该条目的 digest，条目数不变。

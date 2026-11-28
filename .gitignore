@@ -4,6 +4,7 @@
 # 本地构建产物（rootfs tarball、日志、发布记录）
 /debian/
 /ubuntu/
+/deepin/
 /artifacts/
 
 # 本地跑脚本时的 Python 缓存

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """解析 docker-images 的构建范围，输出 GitHub Actions 矩阵。
 
-仓库只管理“基本镜像 / Linux 分发本身”（python、gcc 之类基于基本镜像的变体不在此列），
-一次构建的最小控制单位是四元组：
+仓库只管理“基本镜像 / Linux 分发本身”（gcc、python 之类基于基本镜像的派生变体由下游
+仓库负责，契约见 docs/derivatives.md），一次构建的最小控制单位是四元组：
 
     <distro>-<suite/version>-<arch>-<variant>
 
@@ -21,8 +21,10 @@
 用法：
   python3 scripts/build-plan.py --distro debian --suite bookworm --arch arm64
   python3 scripts/build-plan.py --suite "noble jammy" --variant rootfs
+  python3 scripts/build-plan.py --distro deepin --suite crimson --arch arm64
   python3 scripts/build-plan.py --distro alpine --suite 3.24.4 --arch x86_64
   python3 scripts/build-plan.py --distro ubuntu --suite noble --github-output
+  python3 scripts/build-plan.py --manifest manifest.json    # 给下游仓库的基础镜像清单
 
 --github-output 时把矩阵与计数写进 $GITHUB_OUTPUT，其余输出（计划表）始终打到
 stdout，便于本地预览和 Actions 日志核对。
@@ -37,22 +39,29 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALPINE_CDN = "https://dl-cdn.alpinelinux.org/alpine"
 
-DISTROS = ["debian", "ubuntu", "alpine"]
+DISTROS = ["debian", "ubuntu", "deepin", "alpine"]
 
 # 变体 = 同一套件/架构下的镜像形态。仓库只做基本镜像，因此每个发行版的变体很少：
-#   rootfs      debootstrap / mmdebstrap 生成的 Debian、Ubuntu 根文件系统
+#   rootfs      debootstrap / mmdebstrap 生成的 Debian、Ubuntu、deepin 根文件系统
 #   minirootfs  Alpine 官方 minirootfs（原样下载，不再加工）
 #   wsl         Dockerfile.alpine 基于 alpine:latest 派生的 WSL 镜像（唯一带加工步骤的变体）
+#
+# 四元组里的 variant 是“这一层基础镜像的形态”。gcc、python 这类派生镜像的 variant 由
+# 下游仓库使用，本仓库不构建（也不在这里枚举），契约见 docs/derivatives.md：
+# 下游拿本仓库的 base 镜像（--manifest 给出完整引用）作为起点，再叠加自己的变体维度。
 VARIANTS = {
     "debian": ["rootfs"],
     "ubuntu": ["rootfs"],
+    "deepin": ["rootfs"],
     "alpine": ["minirootfs", "wsl"],
 }
-DEFAULT_VARIANT = {"debian": "rootfs", "ubuntu": "rootfs", "alpine": "minirootfs"}
+DEFAULT_VARIANT = {"debian": "rootfs", "ubuntu": "rootfs", "deepin": "rootfs",
+                   "alpine": "minirootfs"}
 
 # 归档套件（Debian）：官方 archive 里仍可下载 amd64/i386，但主线构建脚本不覆盖
 ANCIENT_BUILDER = "scripts/debian-ancient.py"
@@ -231,6 +240,13 @@ def ubuntu_entries(builder):
     return entries
 
 
+def deepin_entries():
+    """deepin 只有 mmdebstrap 版：debootstrap 的套件脚本里没有 deepin 的代号。"""
+    script = "scripts/deepin-mmdebstrap.sh"
+    return [entry("deepin", suite, "rootfs", "rootfs", script, "mmdebstrap", True)
+            for suite in shell_suites(script)]
+
+
 def alpine_entries(requested):
     """Alpine 的 suite 维度是补丁版本：默认只取官方最新稳定版，点名时才追加历史版本。"""
     latest = alpine_latest_version()
@@ -276,6 +292,8 @@ def universe(builder, suite_tokens, distros):
             selected += debian_entries(builder)
         elif distro == "ubuntu":
             selected += ubuntu_entries(builder)
+        elif distro == "deepin":
+            selected += deepin_entries()
         else:
             alpine_tokens = []
             for token in suite_tokens:
@@ -321,13 +339,21 @@ def filter_suites(entries, suite_tokens):
         % (" ".join(suite_tokens), len(names), " ".join(names)))
 
 
+def base_variants():
+    return sorted({variant for variants in VARIANTS.values() for variant in variants})
+
+
 def filter_variants(entries, variant_tokens):
     if not variant_tokens:
         return entries
-    known = {variant for variants in VARIANTS.values() for variant in variants}
+    known = set(base_variants())
     unknown = [item for item in variant_tokens if item not in known]
     if unknown:
-        die("未知变体：%s（可选：%s）" % (" ".join(unknown), " ".join(sorted(known))))
+        # gcc/python 这类派生变体归下游仓库：不在这里静默接受，也不报成“写错了”
+        die("本仓库不构建这些变体：%s\n本仓库的基本镜像变体只有：%s\n"
+            "gcc、python 这类派生镜像由下游仓库基于本仓库的镜像构建（契约见 "
+            "docs/derivatives.md），用 --manifest 取基础镜像引用。"
+            % (" ".join(unknown), " ".join(base_variants())))
     kept = [item for item in entries if item["variant"] in variant_tokens]
     if not kept:
         die("变体过滤 %s 与所选套件没有交集；可用的变体：%s"
@@ -518,6 +544,50 @@ def describe(entries, reuse_mode="auto"):
     return lines
 
 
+def image_ref(item, registry, owner):
+    """发布后的完整镜像引用（与 publish-rootfs.sh / publish-alpine-image.sh 的命名一致）。"""
+    if item["kind"] == "wsl":
+        return "%s/%s/wsl:alpine" % (registry, owner)
+    if item["kind"] == "alpine-base":
+        return "%s/%s/alpine:%s" % (registry, owner, item["suite"])
+    return "%s/%s/%s:%s" % (registry, owner, item["distro"], item["suite"])
+
+
+def build_manifest(entries, latest_targets, lts_targets):
+    """给下游仓库（gcc/python 等派生镜像）的机器可读清单。
+
+    下游只需要两件事：某个四元组对应哪个镜像引用、该引用发布过哪些架构。
+    因此这里不做任何“派生变体”的枚举——派生变体的清单属于下游仓库自己。
+    """
+    registry = os.environ.get("IMAGE_REGISTRY", "ghcr.io")
+    owner = os.environ.get("IMAGE_OWNER", "yingquelou")
+    targets = []
+    for item in entries:
+        tags = [item["suite"]] + list(item["aliases"])
+        targets.append({
+            "distro": item["distro"],
+            "suite": item["suite"],
+            "variant": item["variant"],
+            "kind": item["kind"],
+            "image": image_ref(item, registry, owner),
+            "tags": tags,
+            "arches": list(item["official"]),
+        })
+    return {
+        "schema": 1,
+        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "registry": "%s/%s" % (registry, owner),
+        "base_variants": {distro: list(variants) for distro, variants in VARIANTS.items()},
+        "targets": targets,
+        "aliases": {"latest": latest_targets.split(), "lts": lts_targets.split()},
+        "derived": {
+            "built_here": False,
+            "note": "gcc、python 等派生变体由下游仓库基于 targets 里的 image 构建，"
+                    "本仓库不构建、也不在此枚举；契约见 docs/derivatives.md",
+        },
+    }
+
+
 def emit_github_output(pairs):
     path = os.environ.get("GITHUB_OUTPUT")
     if not path:
@@ -533,12 +603,14 @@ def main(argv):
         description="按四元组（distro-suite-arch-variant）解析构建范围",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--distro", default="", help="debian/ubuntu/alpine，留空=全部")
+    parser.add_argument("--distro", default="", help="debian/ubuntu/deepin/alpine，留空=全部")
     parser.add_argument("--suite", default="",
                         help="套件/版本，可写 suite 或 distro:suite，留空=该发行版全部"
                              "（Alpine 留空=官方最新稳定版）")
     parser.add_argument("--arch", default="", help="架构，留空=官方该套件的全部架构")
-    parser.add_argument("--variant", default="", help="变体，留空=全部")
+    parser.add_argument("--variant", default="",
+                        help="基础镜像变体（rootfs/minirootfs/wsl），留空=全部；"
+                             "gcc/python 等派生变体在下游仓库构建")
     parser.add_argument("--builder", default="debootstrap", choices=["debootstrap", "mmdebstrap"],
                         help="rootfs 变体的构建器（不改变四元组，只换实现）")
     parser.add_argument("--reuse", default="auto", choices=["auto", "always", "never"],
@@ -546,6 +618,9 @@ def main(argv):
                              "合并（默认）；always/never 用于特殊场景兜底")
     parser.add_argument("--github-output", action="store_true",
                         help="把矩阵写入 $GITHUB_OUTPUT")
+    parser.add_argument("--manifest", nargs="?", const="-", default=None, metavar="PATH",
+                        help="输出给下游仓库的 JSON 清单（省略路径=stdout），"
+                             "只描述基础镜像，不含 gcc/python 等派生变体")
     parser.add_argument("--confirm", action="store_true",
                         help="确认本次计划超过 --max-jobs 阈值")
     env_max = os.environ.get("MAX_JOBS", "").strip()
@@ -608,7 +683,7 @@ def main(argv):
              " ".join(suite_tokens) or "all",
              " ".join(arch_tokens) or "all",
              " ".join(variant_tokens) or "all",
-             args.builder,
+             args.builder + ("（deepin 固定 mmdebstrap）" if "deepin" in distros else ""),
              "" if args.reuse == "auto" else " reuse=%s" % args.reuse))
     print("  目标 %d 个（rootfs %d / alpine %d）："
           % (total, len(rootfs), len(alpine)))
@@ -616,6 +691,19 @@ def main(argv):
         print(line)
     if latest_targets or lts_targets:
         print("  别名：latest=[%s] lts=[%s]" % (latest_targets, lts_targets))
+
+    if args.manifest is not None:
+        payload = build_manifest(entries, latest_targets, lts_targets)
+        text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        if args.manifest == "-":
+            print(text, end="")
+        else:
+            with open(args.manifest, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            print("清单已写入 %s（%d 个目标）" % (args.manifest, len(payload["targets"])))
+        # 同时要矩阵时（Actions 的常规用法）继续往下走，避免为了清单再解析一遍官方架构
+        if not args.github_output:
+            return 0
 
     def matrix(items):
         if not items:

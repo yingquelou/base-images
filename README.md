@@ -1,10 +1,11 @@
 # docker images
 
-预构建的 Debian / Ubuntu rootfs 与 Alpine 基础镜像，发布在 GitHub Packages 的容器仓库
+预构建的 Debian / Ubuntu / deepin rootfs 与 Alpine 基础镜像，发布在 GitHub Packages 的容器仓库
 `ghcr.io/yingquelou/*`。所有包都是 public，可直接 `docker pull`。
 
 这里只维护 **Linux 分发本身的基础镜像**：python、gcc、node 之类基于这些镜像的派生镜像
-不在此仓库，请在各自项目里 `FROM` 上面的基础镜像。
+不在此仓库，请在各自项目里 `FROM` 上面的基础镜像。两者的边界与下游如何跟进（四元组里的
+`variant` 维度、基础镜像清单）见 [docs/derivatives.md](docs/derivatives.md)。
 
 ## 镜像
 
@@ -12,6 +13,7 @@
 | --- | --- | --- | --- |
 | `ghcr.io/yingquelou/debian` | Debian 各发布套件的 rootfs | `<suite>`、`latest`、`lts` | 该套件官方可用架构（见下） |
 | `ghcr.io/yingquelou/ubuntu` | Ubuntu 各发布套件的 rootfs | `<suite>`、`latest`、`lts` | 该套件官方可用架构（见下） |
+| `ghcr.io/yingquelou/deepin` | deepin 各套件的 rootfs（crimson / beige / apricot） | `<suite>` | 该套件官方可用架构（见下） |
 | `ghcr.io/yingquelou/alpine` | Alpine 官方 minirootfs | `<version>`、`<major.minor>`、`latest` | 官方全部架构 |
 | `ghcr.io/yingquelou/wsl` | 基于 `alpine:latest` 的 WSL 镜像 | `alpine` | linux/amd64 |
 
@@ -44,6 +46,8 @@
 | Ubuntu bionic | amd64、arm64、armhf、i386、ppc64el、s390x |
 | Ubuntu focal 及之后 | amd64、arm64、armhf、i386、ppc64el、riscv64、s390x |
 | Ubuntu 其他归档套件 | amd64、i386 |
+| deepin crimson / beige | i386、amd64、arm64、riscv64、loong64 |
+| deepin apricot | amd64、i386 |
 | Alpine | x86_64、x86、aarch64、armhf、armv7、ppc64le、s390x、riscv64、loongarch64 |
 
 平台名：`x86_64→linux/amd64`、`x86→linux/386`、`aarch64→linux/arm64`、
@@ -63,6 +67,11 @@ docker pull --platform linux/arm64 ghcr.io/yingquelou/ubuntu:noble
 # Alpine（CMD 为 sh），apk 可直接使用
 docker run --rm -it ghcr.io/yingquelou/alpine:3.24.4 sh
 
+# deepin（CMD 为 bash）；Docker Hub 的 linuxdeepin/deepin 只有 amd64，这里按官方仓库
+# 提供的 i386/amd64/arm64/riscv64/loong64 发布多架构索引
+docker pull ghcr.io/yingquelou/deepin:crimson
+docker run --rm -it --platform linux/arm64 ghcr.io/yingquelou/deepin:crimson bash
+
 # WSL 镜像
 docker pull ghcr.io/yingquelou/wsl:alpine
 ```
@@ -75,6 +84,10 @@ docker pull ghcr.io/yingquelou/wsl:alpine
 - Debian buzz…slink 早于 apt 的诞生，只保留 dpkg 状态库，无法要求 apt 可用。
 - Ubuntu warty/hoary 的 i386 使用模拟运行，构建很慢，但可用。
 - Alpine 没有 LTS 发布线，因此没有 `alpine:lts`。
+- deepin 没有 `latest` / `lts` 别名：官方只有一个发布线，套件代号本身就是版本
+  （`crimson` = 25、`beige` = 23、`apricot` = 20.x）。
+- deepin 的源默认不做签名校验（`[trusted=yes]`）：官方没有稳定的 keyring 分发路径，
+  传输仍有 TLS；需要校验时用 `DEEPIN_KEYRING` 指定本地 gpg。
 - 镜像不含 buildx attestation（`provenance` 已关闭）。
 - 历史上的逐架构标签（Ubuntu 的 `<suite>-amd64` / `-i386`、`debian:lenny-i386`、
   `alpine:3.24.2-x86*`）已冻结、不再更新；`latest` / `lts` 不再指向 `debian:forky`、
@@ -88,4 +101,6 @@ docker pull ghcr.io/yingquelou/wsl:alpine
 
 构建脚本、瘦身与包管理保证见 [docs/build.md](docs/build.md)；
 Actions 矩阵、四元组语义、架构解析、qemu/skopeo 依赖与发布机制见 [docs/ci.md](docs/ci.md)；
-权限配置、手动运行、核对与排障见 [docs/operations.md](docs/operations.md)。
+权限配置、手动运行、核对与排障见 [docs/operations.md](docs/operations.md)；
+基础镜像与派生镜像的边界、下游仓库如何消费四元组与清单见
+[docs/derivatives.md](docs/derivatives.md)。

@@ -7,6 +7,8 @@ dists/<suite>/binary-<arch> 目录一一对应）：
   Debian  https://deb.debian.org/debian/dists/<suite>/Release
   Ubuntu  https://archive.ubuntu.com/ubuntu/dists/<suite>/Release
           https://ports.ubuntu.com/ubuntu-ports/dists/<suite>/Release（合并取并集）
+  deepin  https://community-packages.deepin.com/beige/dists/<suite>/Release
+          （apricot 在 /deepin 路径下，见 DEEPIN_REPOS）
 
 只有“现代套件”（官方仍在提供的发布线）才做完整的官方架构解析；古早归档套件
 按项目约定只构建实际仍可获取的 amd64/i386，不做额外折腾，由 --legacy 标记。
@@ -27,6 +29,14 @@ SOURCES = {
         "https://archive.ubuntu.com/ubuntu/dists/{suite}/Release",
         "https://ports.ubuntu.com/ubuntu-ports/dists/{suite}/Release",
     ],
+}
+
+# deepin 的仓库路径与 suite 名不是一一对应（/beige 下同时有 beige 与 crimson），
+# 所以单独列一组“套件 → 仓库根”的映射，而不是统一模板。
+DEEPIN_REPOS = {
+    "apricot": "https://community-packages.deepin.com/deepin",   # 20.x
+    "beige": "https://community-packages.deepin.com/beige",      # 23
+    "crimson": "https://community-packages.deepin.com/beige",    # 25
 }
 
 # 归档套件的降级覆盖：只构建官方归档里仍可下载的 amd64/i386
@@ -60,10 +70,16 @@ def parse_architectures(text):
     return []
 
 
+def sources_for(distro, suite):
+    if distro == "deepin":
+        root = DEEPIN_REPOS.get(suite)
+        return ["%s/dists/%s/Release" % (root, suite)] if root else []
+    return [template.format(suite=suite) for template in SOURCES[distro]]
+
+
 def official_arches(distro, suite):
     arches = []
-    for template in SOURCES[distro]:
-        url = template.format(suite=suite)
+    for url in sources_for(distro, suite):
         for arch in parse_architectures(fetch(url)):
             if arch == "all":
                 continue
@@ -78,7 +94,7 @@ def official_arches(distro, suite):
 
 def main(argv):
     parser = argparse.ArgumentParser(description="输出套件官方架构集合")
-    parser.add_argument("--distro", required=True, choices=sorted(SOURCES))
+    parser.add_argument("--distro", required=True, choices=sorted(set(SOURCES) | {"deepin"}))
     parser.add_argument("--suite", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--modern", action="store_true",
