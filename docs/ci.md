@@ -113,6 +113,9 @@ plan ─┬─ build-rootfs（矩阵：每套件一个 job，job 内架构串行
 - 子清单按 digest 上传，注册表里只出现一个套件/版本标签。
 - 索引的平台条目由 `oci-rootfs-layout.py` 根据架构生成（x86_64→amd64、x86→386、armel→arm/v5、
   armhf→arm/v7、ppc64el→ppc64le，Alpine 的 armhf 为 arm/v6）。
+- 索引里**不会**出现 `unknown/unknown`：这条路径完全不走 buildx，所以没有 attestation 清单；
+  即使被复用的已发布索引里残留了（老版本用 buildx 推的），`--reuse` 合并时也会按
+  “没有 platform”过滤掉。GHCR 的 OS/Arch 页因此只显示真实架构。
 - GHCR 推送与别名复制带 3 次指数退避；构建失败按 job 重跑（Actions「Re-run failed jobs」）。
 
 ## 依赖与缓存
