@@ -110,6 +110,10 @@ image_ref = ghcr.io/yingquelou/<derived>:<suite>      例：gcc:bookworm
 `variant` 与镜像名一一对应，矩阵可读性与本仓库一致。若要一仓多变体，标签用
 `<suite>-<variant>`，但不要引入 `-<arch>` 后缀——架构只作为索引里的 platform 存在。
 
+参考实现：[`compiler-images`](../compiler-images)（gcc / clang / node）。它按本文的契约
+消费清单——`family` 决定装包命令、`platforms` 决定 buildx 平台、`tags` 里的 `latest`
+决定别名标签——没有任何发行版清单或架构翻译表；加一个变体只加一个 spec 文件。
+
 ### 4. 从现状迁移
 
 已经存在的下游仓库通常停在更早的形态，典型是「只跟 Alpine、标签写死 `alpine`」：
