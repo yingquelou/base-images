@@ -15,6 +15,10 @@ debian/ubuntu 为 ["/bin/sh","-c","bash"]，alpine 为 ["/bin/sh","-c","sh"]）�
   python3 scripts/oci-rootfs-layout.py --out /tmp/layout --ref trixie --distro debian \\
       --arch amd64=/path/debian-trixie-amd64-rootfs.tar.gz \\
       --arch i386=/path/debian-trixie-i386-rootfs.tar.gz
+
+只重建部分架构时用 --merge：--out 里已经有一份（从注册表拉回来的）布局时，保留其中
+本次没有重建的平台条目，只替换同名平台。这样 `debian:bookworm` 只重建 arm64 时，
+索引里其余 8 个架构不会丢。
 """
 
 import argparse
@@ -31,6 +35,11 @@ OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 OCI_CONFIG = "application/vnd.oci.image.config.v1+json"
 OCI_LAYER_GZIP = "application/vnd.oci.image.layer.v1.tar+gzip"
 OCI_LAYER_TAR = "application/vnd.oci.image.layer.v1.tar"
+# skopeo 从旧镜像拉回来的布局可能是 docker 的媒体类型，合并时要认得
+DOCKER_LIST = "application/vnd.docker.distribution.manifest.list.v2+json"
+DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
+INDEX_TYPES = (OCI_INDEX, DOCKER_LIST)
+REF_NAME = "org.opencontainers.image.ref.name"
 
 # 架构名 → (os, 平台架构, variant)。未知架构按原名作为平台架构名。
 PLATFORMS = {
@@ -147,6 +156,75 @@ def created_time(path):
     return datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def read_blob(out, digest):
+    """按 digest 读回布局里的 blob，并校验内容摘要，防止布局损坏被静默转发。"""
+    if not digest.startswith("sha256:"):
+        fail("只支持 sha256 摘要：%s" % digest)
+    path = os.path.join(out, "blobs", "sha256", digest.split(":", 1)[1])
+    if not os.path.isfile(path):
+        fail("布局缺少 blob：%s" % digest)
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if "sha256:" + hashlib.sha256(data).hexdigest() != digest:
+        fail("blob 摘要不匹配：%s" % digest)
+    return data
+
+
+def platform_key(platform):
+    return (platform.get("os", ""), platform.get("architecture", ""),
+            platform.get("variant", ""))
+
+
+def descriptor_platform(out, descriptor):
+    """描述符没写 platform 时，从 manifest 的 config 里取（拉回来的旧布局常见）。"""
+    platform = descriptor.get("platform") or {}
+    if platform.get("architecture"):
+        return platform
+    try:
+        manifest = json.loads(read_blob(out, descriptor["digest"]))
+        config = json.loads(read_blob(out, manifest["config"]["digest"]))
+    except (KeyError, ValueError, SystemExit):
+        return platform
+    derived = {"os": config.get("os", "linux"), "architecture": config.get("architecture", "")}
+    if config.get("variant"):
+        derived["variant"] = config["variant"]
+    return derived
+
+
+def existing_descriptors(out, ref):
+    """读出 --out 里已有布局为该 ref 记录的架构描述符（没有就返回空）。"""
+    path = os.path.join(out, "index.json")
+    if not os.path.isfile(path):
+        return []
+    with open(path, "rb") as fh:
+        root = json.loads(fh.read() or b"{}")
+
+    candidates = root.get("manifests") or []
+    chosen = next((item for item in candidates
+                   if (item.get("annotations") or {}).get(REF_NAME) == ref), None)
+    if chosen is None and len(candidates) == 1:
+        chosen = candidates[0]
+    if chosen is None:
+        return []
+
+    if chosen.get("mediaType") in INDEX_TYPES:
+        index = json.loads(read_blob(out, chosen["digest"]))
+        children = index.get("manifests") or []
+    else:
+        children = [chosen]
+
+    kept = []
+    for child in children:
+        platform = descriptor_platform(out, child)
+        # unknown/unknown 是 attestation 之类的占位条目，不参与合并
+        if platform.get("architecture") in (None, "", "unknown"):
+            continue
+        child = dict(child)
+        child["platform"] = platform
+        kept.append(child)
+    return kept
+
+
 def build_manifest(out, arch, tarball, distro, source):
     os_name, oci_arch, variant = platform_for(arch, distro)
     if not os.path.isfile(tarball):
@@ -218,6 +296,8 @@ def main(argv):
                         help="org.opencontainers.image.source 标签值")
     parser.add_argument("--arch", action="append", default=[], metavar="ARCH=PATH",
                         help="架构与对应 rootfs tarball，可重复")
+    parser.add_argument("--merge", action="store_true",
+                        help="保留 --out 里已有的、本次没有重建的平台条目（增量重建单个架构时用）")
     args = parser.parse_args(argv)
 
     if not TAG_RE.fullmatch(args.ref):
@@ -241,7 +321,11 @@ def main(argv):
 
     out = args.out
     os.makedirs(os.path.join(out, "blobs", "sha256"), exist_ok=True)
-    # 目录必须是空的，避免上一次的残留索引混进新布局
+
+    # --merge：先把已有布局里的架构描述符读出来，稍后与本次重建的合并
+    carried = existing_descriptors(out, args.ref) if args.merge else []
+
+    # 目录必须是空的，避免上一次的残留索引混进新布局（--merge 时已有 blob 要保留）
     for name in ("index.json", "oci-layout"):
         path = os.path.join(out, name)
         if os.path.exists(path):
@@ -251,10 +335,16 @@ def main(argv):
     for arch, tarball in sorted(entries):
         descriptors.append(build_manifest(out, arch, tarball, args.distro, args.source))
 
+    replaced = {platform_key(item["platform"]) for item in descriptors}
+    kept = [item for item in carried if platform_key(item["platform"]) not in replaced]
+    if args.merge:
+        print("[oci] 合并已有索引：保留 %d 个平台，重建 %d 个"
+              % (len(kept), len(descriptors)))
+
     index = {
         "schemaVersion": 2,
         "mediaType": OCI_INDEX,
-        "manifests": descriptors,
+        "manifests": kept + descriptors,
     }
     index_digest, index_size = write_blob(out, dumps(index))
 
@@ -276,7 +366,8 @@ def main(argv):
     with open(os.path.join(out, "oci-layout"), "wb") as fh:
         fh.write(dumps({"imageLayoutVersion": "1.0.0"}))
 
-    print("[oci] %s: %d 个架构 → %s" % (args.ref, len(descriptors), out))
+    print("[oci] %s: %d 个架构（本次重建 %d，沿用 %d）→ %s"
+          % (args.ref, len(kept) + len(descriptors), len(descriptors), len(kept), out))
     return 0
 
 

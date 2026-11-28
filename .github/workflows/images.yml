@@ -1,0 +1,354 @@
+# 构建并发布 Linux 分发的基础镜像到 GHCR（GitHub Packages 容器类型）。
+#
+# 唯一入口、只手动触发：本仓库只管理“基本镜像 / Linux 分发本身”，不负责 python、gcc
+# 之类基于基本镜像的派生变体。一次运行的控制单位是四元组：
+#
+#     <distro>-<suite/version>-<arch>-<variant>
+#
+# 四个输入从后往前依次留空，范围逐级放大（留空=该维度全取）：
+#   distro=debian suite=bookworm arch=arm64 variant=rootfs   单个四元组
+#   distro=debian suite=bookworm arch=arm64                  该套件该架构的全部变体
+#   distro=debian suite=bookworm                             该套件全部架构与变体
+#   distro=debian                                            该发行版全部套件
+#   全部留空                                                  全量构建（必须勾选 confirm）
+#
+# 解析逻辑在 scripts/build-plan.py（唯一实现），这里只做搬运：计划 → 矩阵 → 构建 → 发布。
+# 任务是“一个套件/版本”一个 job（job 内各架构串行），因此选到单个四元组时只会构建该架构；
+# 只重建部分架构时，发布脚本会把已发布索引里其余的架构合并回来，标签不会丢平台。
+#
+# 发布命名（每个套件/版本只发布一个多架构标签）：
+#   ghcr.io/yingquelou/<debian|ubuntu>:<suite>   多架构索引（本次构建 + 沿用的架构）
+#   ghcr.io/yingquelou/<debian|ubuntu>:latest    官方最新版本（动态解析；本次构建到才移动）
+#   ghcr.io/yingquelou/<debian|ubuntu>:lts       官方最新 LTS（同上）
+#   ghcr.io/yingquelou/alpine:<version>          含官方全部架构的多架构索引
+#   ghcr.io/yingquelou/alpine:<major.minor>      该系列最新补丁的别名
+#   ghcr.io/yingquelou/alpine:latest             仅在构建的就是官方最新稳定版时移动
+#   ghcr.io/yingquelou/wsl:alpine                基于 alpine:latest 的 WSL 镜像（amd64）
+
+name: images
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: 'distro：debian / ubuntu / alpine（留空=全部发行版）'
+        type: string
+        default: ''
+      suite:
+        description: 'suite/version：bookworm、ubuntu:noble、alpine:3.24.4 / alpine:3.24（留空=该发行版全集；alpine 留空=官方最新稳定版）'
+        type: string
+        default: ''
+      arch:
+        description: 'arch：amd64 arm64 i386 armhf ...（留空=官方该套件的全部架构）'
+        type: string
+        default: ''
+      variant:
+        description: 'variant：rootfs / minirootfs / wsl（留空=全部变体）'
+        type: string
+        default: ''
+      builder:
+        description: 'rootfs 变体的构建器（不改变四元组，只换实现）'
+        type: choice
+        options: [debootstrap, mmdebstrap]
+        default: debootstrap
+      reuse:
+        description: '索引合并策略：auto=只重建部分架构时合并已发布索引；never=整体覆盖（会丢其他平台）'
+        type: choice
+        options: [auto, always, never]
+        default: auto
+      publish:
+        description: '构建后推送到 GHCR（关闭时只构建、保留日志）'
+        type: boolean
+        default: true
+      confirm:
+        description: '确认大范围构建（计划超过 MAX_JOBS 个任务时必须勾选）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+# 同一分支只允许一个发布流程在跑；发布是写注册表的操作，不并发
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      rootfs_matrix: ${{ steps.plan.outputs.rootfs_matrix }}
+      rootfs_count: ${{ steps.plan.outputs.rootfs_count }}
+      alpine_matrix: ${{ steps.plan.outputs.alpine_matrix }}
+      alpine_count: ${{ steps.plan.outputs.alpine_count }}
+      latest_targets: ${{ steps.plan.outputs.latest_targets }}
+      lts_targets: ${{ steps.plan.outputs.lts_targets }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # 套件清单从构建脚本里读，架构从官方 Release / Alpine 发布源现查，所以这里把
+      # 四个输入原样交给 build-plan.py，由它决定“这次到底构建哪几个四元组”。
+      - name: Resolve build scope
+        id: plan
+        env:
+          DISTRO: ${{ inputs.distro }}
+          SUITE: ${{ inputs.suite }}
+          ARCH: ${{ inputs.arch }}
+          VARIANT: ${{ inputs.variant }}
+          BUILDER: ${{ inputs.builder }}
+          REUSE: ${{ inputs.reuse }}
+          CONFIRM: ${{ inputs.confirm }}
+          MAX_JOBS: '20'
+        run: |
+          set -euo pipefail
+          args=(--builder "$BUILDER" --reuse "$REUSE" --github-output)
+          if [ -n "$DISTRO" ];  then args+=(--distro "$DISTRO"); fi
+          if [ -n "$SUITE" ];   then args+=(--suite "$SUITE"); fi
+          if [ -n "$ARCH" ];    then args+=(--arch "$ARCH"); fi
+          if [ -n "$VARIANT" ]; then args+=(--variant "$VARIANT"); fi
+          if [ "$CONFIRM" = "true" ]; then args+=(--confirm); fi
+          python3 scripts/build-plan.py "${args[@]}" | tee plan.txt
+          {
+            echo "### 构建计划"
+            echo '```'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Debian / Ubuntu：一个套件一个 job，套件内各架构串行（debootstrap 本身不支持并行，
+  # 串行也让失败定位和重跑更清楚）
+  build-rootfs:
+    needs: plan
+    if: ${{ needs.plan.outputs.rootfs_count != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      # GitHub Free 的账户级总并发是 20（Pro 为 40）。这里取 20：在 Free 上能跑满，
+      # 在 Pro 上也不会超过上限；单套件内的架构仍然串行，靠套件间并行压短墙钟。
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.rootfs_matrix) }}
+    name: ${{ matrix.name }}${{ matrix.kind == 'ancient' && ' (ancient)' || '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # 跨架构 rootfs：注册 qemu-user binfmt，debootstrap/mmdebstrap 在目标 chroot 里
+      # 执行 arm64/armel/armhf/mips*/ppc64el/riscv64/s390x/powerpc 等架构的二进制
+      - name: Set up QEMU for cross-architecture rootfs
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: all
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          # Ubuntu 26.04 起 qemu-user-static 变成虚拟包，由 qemu-user-binfmt 提供；
+          # 后者依赖 qemu-user 的静态二进制，并带 mipsel/ppc 等 setup-qemu 未覆盖的
+          # /usr/lib/binfmt.d 定义。
+          sudo apt-get install -y debootstrap mmdebstrap debian-archive-keyring \
+            ubuntu-keyring qemu-user-binfmt skopeo
+          sudo systemctl restart systemd-binfmt || true
+          # systemd 不可用时的兜底：直接注册缺失的处理器（已存在的跳过，避免与 setup-qemu 冲突）
+          for conf in /usr/lib/binfmt.d/qemu-*.conf; do
+            [ -e "$conf" ] || continue
+            name=$(basename "$conf" .conf)
+            if [ ! -e "/proc/sys/fs/binfmt_misc/$name" ]; then
+              sudo sh -c "cat '$conf' > /proc/sys/fs/binfmt_misc/register" 2>/dev/null || true
+            fi
+          done
+          echo "binfmt handlers: $(ls /proc/sys/fs/binfmt_misc/ | sort | tr '\n' ' ')"
+
+      # warty/hoary 的 i386 是 2004–2005 年的 glibc，在新内核上会触发
+      # ld.so 的 _dl_sysinfo_dso 断言；而 Ubuntu 26.04 的 qemu-user 已不再提供
+      # qemu-i386。这里取 Debian 的静态 qemu-i386-static，构建脚本检测到该断言后
+      # 会自动注册 binfmt 并重试，套件构建完再撤销。
+      - name: Install qemu-i386 for ancient Ubuntu i386
+        if: ${{ matrix.distro == 'ubuntu' && (matrix.suite == 'warty' || matrix.suite == 'hoary') && contains(matrix.build, 'i386') }}
+        run: |
+          set -euo pipefail
+          base=https://deb.debian.org/debian/pool/main/q/qemu
+          # 固定 bookworm 的 qemu 7.x：新版把二进制拆到别的路径，且不再带 i386
+          for pkg in qemu-user-static qemu-user-binfmt; do
+            deb=$(curl -fsSL "$base/" | grep -oE "${pkg}_7\.[^\"]+_amd64\.deb" | sort -V | tail -n1)
+            [ -n "$deb" ] || { echo "找不到 $pkg 的 bookworm deb" >&2; exit 1; }
+            curl -fsSL "$base/$deb" -o "/tmp/$pkg.deb"
+            dpkg-deb -x "/tmp/$pkg.deb" "/tmp/$pkg"
+          done
+          src=$(find /tmp/qemu-user-static -type f -name 'qemu-i386-static' | head -n1)
+          [ -n "$src" ] || { echo "deb 中没有 qemu-i386-static：" >&2; find /tmp/qemu-user-static -name 'qemu-i386*' >&2; exit 1; }
+          sudo install -m 0755 "$src" /usr/bin/qemu-i386-static
+          /usr/bin/qemu-i386-static --version | head -n1
+          # 直接用 Debian 的 qemu-i386.conf（magic/mask 与内核匹配），把解释器指向静态二进制
+          if [ -e /proc/sys/fs/binfmt_misc/qemu-i386 ]; then
+            echo "qemu-i386 已注册"
+          else
+            conf=$(find /tmp/qemu-user-binfmt -type f -name 'qemu-i386.conf' | head -n1)
+            if [ -n "$conf" ]; then
+              echo "conf: $conf"; cat "$conf"
+              line=$(awk -F: 'BEGIN{OFS=":"} {$7="/usr/bin/qemu-i386-static"} 1' "$conf")
+            else
+              # Debian 的 qemu-user-binfmt 不提供 i386 conf（i386 在 amd64 上算原生），
+              # 这里用 qemu 官方的 i386 magic/mask 手工注册。
+              echo "qemu-user-binfmt 中没有 i386 conf，手工注册"
+              line=':qemu-i386:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\x00\x00\x00\x00\x00\x00\x00\x00\xfe\xff\xff\xff:/usr/bin/qemu-i386-static:CF'
+            fi
+            printf '%s\n' "$line" | sudo tee /proc/sys/fs/binfmt_misc/register
+            ls -l /proc/sys/fs/binfmt_misc/qemu-i386
+          fi
+
+      # debootstrap 的下载缓存在 $HOME 下；同一套件的重复构建可以命中
+      - name: Cache debootstrap packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/debootstrap-cache
+            ~/debootstrap-cache-debian
+          key: ${{ matrix.distro }}-${{ matrix.suite }}-${{ matrix.build }}-${{ hashFiles('scripts/**') }}
+          restore-keys: |
+            ${{ matrix.distro }}-${{ matrix.suite }}-
+            ${{ matrix.distro }}-
+
+      - name: Build rootfs
+        env:
+          ONLY: ${{ matrix.suite }}
+          ARCHES: ${{ matrix.build }}
+          KIND: ${{ matrix.kind }}
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          set -euo pipefail
+          if [ "$KIND" = "ancient" ]; then
+            sudo env ONLY="$ONLY" ARCHES="$ARCHES" python3 "$SCRIPT"
+          else
+            bash "$SCRIPT"
+          fi
+
+      # 只重建部分架构时（matrix.reuse），发布脚本先把已发布的索引拉回来再合并，
+      # 避免 <suite> 标签只剩本次构建的平台。
+      - name: Publish multi-arch suite image to GHCR
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_OWNER: yingquelou
+          REUSE_EXISTING: ${{ matrix.reuse && '1' || '0' }}
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # skopeo 复用 docker login 写的凭据（导出必须在同一个 step 内生效）
+          export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
+          scripts/publish-rootfs.sh push --dir "$DISTRO"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.distro }}-${{ matrix.suite }}
+          # 只上传构建日志；rootfs tar.gz 不作为 artifact 保留
+          path: |
+            debian/logs/**
+            ubuntu/logs/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Alpine：minirootfs 变体直接下载官方 tarball，wsl 变体用 buildx 基于 alpine:latest 构建。
+  # 注意：同一次运行里同时重建基础镜像与 wsl 时，wsl 可能在基础镜像推上去之前就开始拉
+  # alpine:latest；需要两者严格先后时，跑两次（先 minirootfs，再 wsl）。
+  build-alpine:
+    needs: plan
+    if: ${{ needs.plan.outputs.alpine_count != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.alpine_matrix) }}
+    name: ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install skopeo
+        if: ${{ matrix.kind == 'alpine-base' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+
+      - name: Log in to GHCR
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # publish=false 时用 DRY_RUN 预演：仍然解析官方版本与架构（验证该补丁版本/架构确实
+      # 存在），只下载与推送命令打印不执行。minirootfs 的“构建”本身就是下载+合索引，
+      # 没有额外步骤可跑。
+      - name: Publish alpine minirootfs
+        if: ${{ matrix.kind == 'alpine-base' }}
+        env:
+          IMAGE_OWNER: yingquelou
+          ALPINE_VERSION: ${{ matrix.version }}
+          ALPINE_ARCHES: ${{ matrix.build }}
+          ALPINE_REUSE_EXISTING: ${{ matrix.reuse && '1' || '0' }}
+          ALPINE_CACHE_DIR: ${{ runner.temp }}/alpine-rootfs
+          DRY_RUN: ${{ inputs.publish && '0' || '1' }}
+        run: |
+          export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
+          scripts/publish-alpine-image.sh
+
+      - uses: docker/setup-buildx-action@v3
+        if: ${{ matrix.kind == 'wsl' }}
+
+      - name: Build and push wsl:alpine
+        if: ${{ matrix.kind == 'wsl' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.alpine
+          platforms: ${{ matrix.platforms || 'linux/amd64' }}
+          push: ${{ inputs.publish }}
+          # 不保留 attestation，避免多出 unknown/unknown 平台条目
+          provenance: false
+          tags: ghcr.io/yingquelou/wsl:alpine
+          labels: |
+            org.opencontainers.image.source=https://github.com/yingquelou/docker-images
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # 套件标签已由各 build job 直接推送成多架构索引，这里只把本次构建到的官方最新套件的
+  # 索引复制成 latest/lts（skopeo copy --all，digest 不变，不产生逐架构标签）
+  promote:
+    needs: [plan, build-rootfs]
+    if: ${{ inputs.publish && needs.build-rootfs.result == 'success' && (needs.plan.outputs.latest_targets != '' || needs.plan.outputs.lts_targets != '') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Promote latest/lts aliases
+        env:
+          IMAGE_OWNER: yingquelou
+          LATEST_TARGETS: ${{ needs.plan.outputs.latest_targets }}
+          LTS_TARGETS: ${{ needs.plan.outputs.lts_targets }}
+        run: |
+          set -euo pipefail
+          export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
+          args=()
+          for target in $LATEST_TARGETS; do
+            args+=(--latest "$target")
+          done
+          for target in $LTS_TARGETS; do
+            args+=(--lts "$target")
+          done
+          scripts/publish-rootfs.sh merge "${args[@]}"

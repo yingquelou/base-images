@@ -14,19 +14,40 @@
 
 ## 手动运行
 
+唯一入口是 `images.yml`，控制单位是四元组 `distro-suite-arch-variant`（省略后面的维度就
+放大范围，全留空=全量，需 `confirm`）。
+
 ```bash
-# 冒烟：一个 Debian + 一个 Ubuntu 套件
-gh workflow run rootfs-images.yml -f distributions=both -f suites="trixie noble"
+# 精准：Debian bookworm 只重建 arm64（其余 8 个架构由增量合并保留）
+gh workflow run images.yml -f distro=debian -f suite=bookworm -f arch=arm64
 
-# 全量（留空 suites/arches）
-gh workflow run rootfs-images.yml -f distributions=both
+# 一个套件的全部官方架构
+gh workflow run images.yml -f distro=ubuntu -f suite=noble
 
-# 只重跑两个套件
-gh workflow run rootfs-images.yml -f distributions=ubuntu -f suites="warty hoary"
+# 冒烟：一个 Debian + 一个 Ubuntu 套件，各只构建 amd64
+gh workflow run images.yml -f distro="debian ubuntu" -f suite="trixie noble" -f arch=amd64
 
-# Alpine 基础镜像 + wsl:alpine
-gh workflow run alpine-image.yml
+# Alpine 最新稳定版（minirootfs 全架构 + wsl:alpine）
+gh workflow run images.yml -f distro=alpine
+
+# Alpine 指定补丁版本的单个架构
+gh workflow run images.yml -f distro=alpine -f suite=3.24.4 -f arch=x86_64
+
+# 只构建不发布（验证脚本/看日志）
+gh workflow run images.yml -f distro=debian -f suite=trixie -f publish=false
+
+# 全量（两个发行版 + Alpine，必须显式确认）
+gh workflow run images.yml -f confirm=true
+
+# 换构建器（只影响 rootfs 变体，不改变四元组）
+gh workflow run images.yml -f distro=debian -f suite=bookworm -f builder=mmdebstrap
+
+# 救急：不要合并已发布索引，直接用本次构建的架构覆盖标签（其余平台会消失）
+gh workflow run images.yml -f distro=debian -f suite=bookworm -f arch=arm64 -f reuse=never
 ```
+
+`plan` job 会在 run summary 里打印本次到底构建哪几个四元组、各自多少个架构；范围超过 20 个
+任务时会直接失败并列出目标，此时要么缩小四元组，要么加 `confirm=true`。
 
 失败后优先用 Actions 的「Re-run failed jobs」，只重跑失败套件；归档源限流通常重跑即可恢复。
 
@@ -37,7 +58,7 @@ gh workflow run alpine-image.yml
 gh api --paginate "/users/yingquelou/packages/container/debian/versions?per_page=100" \
   --jq '.[].metadata.container.tags[]' | sort
 
-# 索引平台
+# 索引平台：单架构重建后仍应看到该套件的全部架构（增量合并生效）
 docker buildx imagetools inspect ghcr.io/yingquelou/debian:bookworm
 ```
 
@@ -53,12 +74,16 @@ docker run --rm ghcr.io/yingquelou/alpine:3.24.4 sh -c 'apk update && apk add he
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
+| `计划范围超过护栏` | 四元组给得太粗，解析出超过 20 个任务 | 补 `distro/suite/arch` 收敛范围；确需大范围时加 `confirm=true` |
+| `套件过滤没有匹配到任何目标` | 套件名拼错，或该套件属于另一个发行版 | 报错里列了全部可选值，注意 `debian:bookworm` 这种带前缀写法 |
+| 单架构重建后索引里只剩一个平台 | 注册表里原本没有该标签（首次发布），或发布时没带 `reuse` | 矩阵里 `reuse` 由 plan 依据“选的架构≠官方架构”自动置位，确认没有手改脚本 |
+| `无法确认 <distro>:<suite> 是否已发布` | 探测已有索引时网络/权限出错（非 404） | 检查 GHCR 凭据与包级 Write 权限后重跑；确实要覆盖时用 `reuse=never` |
 | `E: Package 'qemu-user-static' has no installation candidate` | Ubuntu 26.04 把它变成虚拟包 | 用 `qemu-user-binfmt` / `qemu-user`，不要直接装 `qemu-user-static` |
 | `unknown flag: --authfile` | `--authfile` 是 skopeo 全局参数 | 写成 `skopeo --authfile … copy …` |
 | `denied: permission_denied: write_package` | 包级 Actions access 没有 Write，或仓库默认权限是只读 | 见上面「GitHub 侧权限」，两层都要配 |
 | warty/hoary i386 `Inconsistency detected by ld.so … _dl_sysinfo_dso` | 2004–2005 年的 glibc 与新内核不兼容 | 已用 Debian `qemu-i386-static` 注册 binfmt，慢但可用 |
 | 归档套件失败 | `archive.debian.org` / 旧 Ubuntu 归档限流或 Release 过期 | 重跑对应套件 job |
-| `latest`/`lts` 没动 | 目标官方版本本次没有构建 | 日志会给出 WARN；构建对应套件后会前进 |
+| `latest`/`lts` 没动 | 目标官方版本本次没有构建 | 别名只给本次构建到的套件；构建对应套件后才会前进 |
 
 ## 冻结标签
 

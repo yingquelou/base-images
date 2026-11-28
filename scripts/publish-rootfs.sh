@@ -16,12 +16,16 @@
 #   scripts/publish-rootfs.sh push --dir debian
 #   scripts/publish-rootfs.sh push debian/debian-trixie-amd64-rootfs.tar.gz \
 #                                debian/debian-trixie-i386-rootfs.tar.gz
+#   scripts/publish-rootfs.sh push --dir debian --reuse-existing
 #   scripts/publish-rootfs.sh merge --latest debian:trixie --lts debian:bookworm
 #   scripts/publish-rootfs.sh all --dir ubuntu --latest ubuntu:resolute --lts ubuntu:resolute
 #
+# --reuse-existing：只重建了部分架构时，先把已发布的同名索引拉回本地布局，再把新架构
+#   合并进去再推送。否则 <suite> 标签会只剩本次构建的架构，其他平台被挤掉。
+#
 # 环境变量：REGISTRY（默认 ghcr.io）、IMAGE_OWNER（默认 yingquelou）、
 #           IMAGE_SOURCE（source 标签，默认本仓库地址）、OCI_LAYOUT_HELPER（OCI 布局
-#           辅助脚本路径）、SKOPEO（默认 skopeo）、DRY_RUN=1 只打印命令。
+#           辅助脚本路径）、SKOPEO（默认 skopeo）、REUSE_EXISTING=1、DRY_RUN=1 只打印命令。
 
 set -euo pipefail
 
@@ -32,6 +36,7 @@ SOURCE_URL="${IMAGE_SOURCE:-https://github.com/yingquelou/docker-images}"
 OCI_HELPER="${OCI_LAYOUT_HELPER:-$SCRIPT_DIR/oci-rootfs-layout.py}"
 SKOPEO="${SKOPEO:-skopeo}"
 DRY_RUN="${DRY_RUN:-0}"
+REUSE="${REUSE_EXISTING:-0}"
 
 # docker login 写的是 docker 的 config.json；skopeo 认这个路径就直接复用，避免再登录一次
 if [ -z "${REGISTRY_AUTH_FILE:-}" ] && [ -f "${DOCKER_CONFIG:-$HOME/.docker}/config.json" ]; then
@@ -95,13 +100,16 @@ require_tools() {
 usage() {
     cat <<'EOF'
 用法：
-  publish-rootfs.sh push  [--dir DIR] [--distro D] [--suite S] [--arch A] TARBALL...
+  publish-rootfs.sh push  [--dir DIR] [--distro D] [--suite S] [--arch A] [--reuse-existing] TARBALL...
   publish-rootfs.sh merge [--latest D:SUITE]... [--lts D:SUITE]...
-  publish-rootfs.sh all   --dir DIR [--latest D:SUITE]... [--lts D:SUITE]...
+  publish-rootfs.sh all   --dir DIR [--reuse-existing] [--latest D:SUITE]... [--lts D:SUITE]...
 
 push   把同一套件的 tarball 合成多架构索引并推送到 <distro>:<suite>（不推逐架构标签）
 merge  把 <distro>:<suite> 的索引复制为 <distro>:latest / <distro>:lts
 all    push --dir 后再 merge（本地一键发布）
+
+--reuse-existing  只重建了部分架构时，把已发布索引里其余的架构合并回来，
+                  避免单架构重建把标签上的其他平台挤掉
 EOF
 }
 
@@ -143,21 +151,55 @@ push_group() {
         arch_args+=("--arch" "$spec")
     done
 
+    local src="docker://$REGISTRY/$OWNER/$distro:$suite"
+    local merge=0
+    if [ "$REUSE" = "1" ]; then
+        if [ "$DRY_RUN" = "1" ]; then
+            printf '+ %s copy --all %s oci:%s:%s  # 拉回已发布索引（保留未重建的架构）\n' \
+                "$SKOPEO" "$src" "$layout" "$suite"
+            merge=1
+        else
+            # 只有“确认不存在”才当作首次发布；网络/权限错误一律终止，避免把
+            # 一次抖动当成首次发布、直接覆盖掉标签上其余架构
+            local probe
+            if probe=$(retry 3 2 skopeo_cmd inspect --raw "$src" 2>&1); then
+                rm -rf "$layout"
+                log "拉回已发布的 $distro:$suite 索引：本次没有重建的架构沿用注册表里的清单"
+                retry 3 2 skopeo_cmd copy --all "$src" "oci:$layout:$suite"
+                merge=1
+            elif printf '%s' "$probe" | grep -qiE 'manifest unknown|name unknown|not found|does not exist'; then
+                warn "注册表里还没有 $distro:$suite，按首次发布处理（不合并）"
+            else
+                die "无法确认 $distro:$suite 是否已发布，为免丢掉已发布架构而终止：$(printf '%s' "$probe" | tail -n1)"
+            fi
+        fi
+    fi
+
+    local -a merge_args=()
+    if [ "$merge" = "1" ]; then
+        merge_args+=(--merge)
+    fi
+
     if [ "$DRY_RUN" = "1" ]; then
-        printf '+ python3 %s --out %s --ref %s --distro %s --source %s %s\n' \
-            "$OCI_HELPER" "$layout" "$suite" "$distro" "$SOURCE_URL" "$*"
+        local merge_opt=""
+        [ "$merge" = "1" ] && merge_opt="--merge "
+        printf '+ python3 %s --out %s --ref %s --distro %s --source %s %s%s\n' \
+            "$OCI_HELPER" "$layout" "$suite" "$distro" "$SOURCE_URL" "$merge_opt" "$*"
         printf '+ %s copy --all oci:%s:%s docker://%s/%s/%s:%s\n' \
             "$SKOPEO" "$layout" "$suite" "$REGISTRY" "$OWNER" "$distro" "$suite"
         return 0
     fi
 
-    rm -rf "$layout"
+    if [ "$merge" = "0" ]; then
+        rm -rf "$layout"
+    fi
     mkdir -p "$layout"
     python3 "$OCI_HELPER" \
         --out "$layout" \
         --ref "$suite" \
         --distro "$distro" \
         --source "$SOURCE_URL" \
+        ${merge_args[@]+"${merge_args[@]}"} \
         "${arch_args[@]}"
 
     log "推送 $distro:$suite ← $(( ${#arch_args[@]} / 2 )) 个架构（单条多架构清单）"
@@ -174,6 +216,8 @@ cmd_push() {
             --distro) o_distro=${2:?}; shift 2 ;;
             --suite)  o_suite=${2:?}; shift 2 ;;
             --arch)   o_arch=${2:?}; shift 2 ;;
+            --reuse-existing) REUSE=1; shift ;;
+            --no-reuse)       REUSE=0; shift ;;
             --)       shift; files+=("$@"); break ;;
             -*)       die "未知参数：$1" ;;
             *)        files+=("$1"); shift ;;
@@ -286,18 +330,21 @@ cmd_merge() {
 cmd_all() {
     local dir=""
     local merge_args=()
+    local reuse_flag=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --dir)    dir=${2:?}; shift 2 ;;
             --latest) merge_args+=(--latest "${2:?}"); shift 2 ;;
             --lts)    merge_args+=(--lts "${2:?}"); shift 2 ;;
+            --reuse-existing) reuse_flag=(--reuse-existing); shift ;;
+            --no-reuse)       REUSE=0; shift ;;
             -*)       die "未知参数：$1" ;;
             *)        die "all 不接受位置参数：$1" ;;
         esac
     done
     [ -n "$dir" ] || die "all 需要 --dir"
 
-    cmd_push --dir "$dir"
+    cmd_push --dir "$dir" ${reuse_flag[@]+"${reuse_flag[@]}"}
     cmd_merge "${merge_args[@]}"
 }
 

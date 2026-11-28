@@ -5,3 +5,7 @@
 /debian/
 /ubuntu/
 /artifacts/
+
+# 本地跑脚本时的 Python 缓存
+__pycache__/
+*.pyc

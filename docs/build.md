@@ -7,13 +7,14 @@ minirootfs。产物统一发布为 OCI 多架构索引。
 
 | 脚本 | 用途 |
 | --- | --- |
+| `scripts/build-plan.py` | 按四元组 `distro-suite-arch-variant` 解析构建范围，输出 Actions 矩阵（CI 的唯一清单来源） |
 | `scripts/debian-debootstrap.sh` | Debian 主线套件（trixie / bookworm / bullseye）的 rootfs |
 | `scripts/debian-mmdebstrap.sh` | Debian 主线套件的 mmdebstrap 版本 |
 | `scripts/debian-ancient.py` | Debian 归档套件（buster 及更早，含 buzz…slink），只构建 i386 |
 | `scripts/ubuntu-debootstrap.sh` | Ubuntu 套件（含归档套件）的 rootfs |
 | `scripts/ubuntu-mmdebstrap.sh` | Ubuntu 主线套件的 mmdebstrap 版本 |
 | `scripts/publish-rootfs.sh` | 把 rootfs tarball 合成多架构索引并推送到 GHCR |
-| `scripts/oci-rootfs-layout.py` | 生成 OCI image layout（层就是原始 tarball） |
+| `scripts/oci-rootfs-layout.py` | 生成 OCI image layout（层就是原始 tarball；`--merge` 支持增量合并） |
 | `scripts/publish-alpine-image.sh` | 下载官方 minirootfs，合成为一个多架构索引并推送 |
 | `scripts/suite-arches.py` | 从官方 Release 解析每个套件实际可用的架构 |
 
@@ -34,6 +35,20 @@ scripts/publish-alpine-image.sh
 构建脚本支持 `ONLY`（套件过滤）、`ARCHES`（架构过滤）、`LIST_SUITES=1` / `--list-suites`
 （只打印套件清单，供 CI 生成矩阵）、`LIST_MODERN=1`（只打印主线套件）。
 
+## 构建范围预览
+
+CI 里由 `scripts/build-plan.py` 决定构建哪几个四元组；本地可以先用它预览，不跑任何构建：
+
+```bash
+python3 scripts/build-plan.py --distro debian --suite bookworm --arch arm64
+python3 scripts/build-plan.py --suite "noble jammy" --arch i386 --variant rootfs
+python3 scripts/build-plan.py --distro alpine            # 最新稳定版 minirootfs + wsl
+```
+
+它读的是构建脚本自己的套件清单和官方发布源的架构，所以预览结果与 Actions 完全一致；
+范围超过 20 个任务时会直接拒绝，需要 `--confirm`。在 Windows 上本地调试时系统 `bash`
+可能是 WSL 启动器，可用 `BUILD_PLAN_BASH` 指向 Git Bash。
+
 ## 发布
 
 ```bash
@@ -41,6 +56,10 @@ docker login ghcr.io
 scripts/publish-rootfs.sh all --dir debian --latest debian:trixie --lts debian:bookworm
 scripts/publish-rootfs.sh all --dir ubuntu --latest ubuntu:resolute --lts ubuntu:resolute
 DRY_RUN=1 scripts/publish-rootfs.sh all --dir debian   # 只预览命令
+
+# 只重建了部分架构：先把已发布索引合并回来再推，避免标签丢平台
+scripts/publish-rootfs.sh push --dir debian --reuse-existing
+scripts/publish-alpine-image.sh --arches x86_64 --reuse-existing
 ```
 
 发布逻辑：
@@ -49,8 +68,10 @@ DRY_RUN=1 scripts/publish-rootfs.sh all --dir debian   # 只预览命令
    层是原始压缩 tarball，`config.Cmd` 为 `["/bin/sh","-c","bash"]`（Alpine 为 `sh`）。
 2. `skopeo copy --all oci:<layout>:<tag> docker://…` 推送。子清单以 digest 形式上传，仓库里只出现
    一个 `<suite>` / `<version>` 标签，不产生 `<suite>-<arch>` 临时标签。
-3. `latest` / `lts` / `<major.minor>` 用 `skopeo copy --all` 从目标标签复制，digest 不变。
-4. GHCR 推送带 3 次指数退避重试。
+3. `--reuse-existing` 时先用 `skopeo copy --all` 把已发布索引拉回布局，再由 `--merge` 只替换
+   本次重建的平台，其余架构原样保留后整体推送。
+4. `latest` / `lts` / `<major.minor>` 用 `skopeo copy --all` 从目标标签复制，digest 不变。
+5. GHCR 推送带 3 次指数退避重试。
 
 ## 体积与包管理器
 

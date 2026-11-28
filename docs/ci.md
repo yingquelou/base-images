@@ -1,59 +1,126 @@
 # CI 与发布流程
 
-两个 workflow，均可手动触发；`rootfs-images.yml` 默认全量构建，`alpine-image.yml` 负责 Alpine
-基础镜像与 `wsl:alpine`。
+只有一个工作流 `.github/workflows/images.yml`，**只手动触发**（`workflow_dispatch`）。
+push 到 master 不再自动构建或发布任何镜像。
 
-## `.github/workflows/rootfs-images.yml`
+## 控制单位：四元组
 
-- 触发：`workflow_dispatch`。默认 `distributions=both`，即 Debian 全部 18 个套件、Ubuntu 全部
-  44 个套件；架构默认按官方 `Release` 逐套件解析（`arches` 留空）。
-- 输入：`distributions`（both/debian/ubuntu）、`suites`（空格/逗号分隔，留空=全集）、
-  `arches`（留空=官方该套件的全部架构）、`builder`（debootstrap/mmdebstrap）、`publish`。
-- 矩阵：每个套件一个 job（`max-parallel: 20`，超时 360 分钟），套件内的架构串行构建；62 个
-  套件约 177 个套件×架构组合。全量实测墙钟 38 分 53 秒。
-- 架构解析：`prepare` 用 `LIST_SUITES=1` / `--list-suites` 读套件清单，用 `suite-arches.py` 读
-  `dists/<suite>/Release` 的 `Architectures:`；过滤掉 `kfreebsd-*`、`hurd-*`、`ia64`、`s390`
-  以及 `amd64v3`（会把 amd64 变成两个平台条目）。
-- `latest` / `lts`：每次运行从官方元数据动态解析，不写死：
-  - `debian:latest`：`dists/stable/Release` 的 `Codename`；`debian:lts`：`dists/oldstable/Release`。
-  - `ubuntu:latest`：`meta-release` 中 `Supported: 1` 的最高版本；
-    `ubuntu:lts`：`meta-release-lts` 中 `Supported: 1` 的最高版本。
-- 依赖：`debootstrap`、`mmdebstrap`、`debian-archive-keyring`、`ubuntu-keyring`、
-  `qemu-user-binfmt`、`skopeo`；`qemu-user-static` 在 Ubuntu 26.04 上已成为虚拟包，不再直接安装。
-- qemu：`docker/setup-qemu-action` 注册常见架构，`qemu-user-binfmt` 补 mipsel/ppc 等；
-  warty/hoary 的 i386 额外使用 Debian 的 `qemu-i386-static`。
-- 发布：每个 build job 在本套件全部架构完成后，用 `publish-rootfs.sh push` 生成并推送一个
-  `<suite>` 多架构索引；不推逐架构标签。`merge` job 只把已发布的套件索引复制成 `latest` / `lts`。
-- 重试：GHCR 推送与别名复制有 3 次指数退避；构建失败按套件 job 重跑（Actions「Re-run failed
-  jobs」），不整体重来。
-- artifact：只上传 `artifacts/*.tsv` 与 `*/logs/**`，不保留 rootfs tarball。
+仓库只管理“基本镜像 / Linux 分发本身”，python、gcc 这类基于基本镜像的派生变体不在
+范围内。一次运行的构建范围由四元组决定：
 
-## `.github/workflows/alpine-image.yml`
+```
+<distro>-<suite/version>-<arch>-<variant>
+```
 
-- 触发：push 到 `master` 且改动 `Dockerfile.alpine`、`alpine.ico` 或 workflow 文件时只重建
-  `wsl:alpine`；`workflow_dispatch` 可同时重建基础镜像。
-- 输入：`alpine_version`（留空=官方最新稳定版）、`alpine_arches`（留空=官方全部架构）、
-  `build_base`、`update_latest`、`platforms`（`wsl:alpine` 的目标平台，默认 `linux/amd64`）。
-- 基础镜像：`publish-alpine-image.sh` 从 `dl-cdn.alpinelinux.org` 下载各架构 minirootfs，
-  合成一个 `<version>` 索引；`<major.minor>` 与 `latest` 仅在该版本是系列/官方最新时前进。
-- `wsl:alpine`：`docker/build-push-action` 构建，`provenance: false`，单架构清单，无 attestation。
-- 缓存：基础镜像没有编译环节，耗时主要是 9 个 minirootfs 的下载（约 20 MB）与推送；
-  buildx cache 不适用，按版本缓存 tarball 只能省十几秒，且会占用 Actions 缓存配额，
-  收益低于维护成本，因此不加缓存。
+四个输入从后往前依次留空，范围逐级放大：
+
+| distro | suite | arch | variant | 实际构建 |
+| --- | --- | --- | --- | --- |
+| `debian` | `bookworm` | `arm64` | `rootfs` | 单个四元组：1 个架构 |
+| `debian` | `bookworm` | `arm64` | — | 该套件该架构的全部变体 |
+| `debian` | `bookworm` | — | — | 该套件的全部官方架构 |
+| `debian` | — | — | — | Debian 全部套件 |
+| — | — | — | — | 全量（62 个套件 + Alpine），必须勾 `confirm` |
+
+变体当前取值：`rootfs`（Debian / Ubuntu）、`minirootfs`（Alpine 官方 minirootfs）、
+`wsl`（基于 `alpine:latest` 的 WSL 镜像，只有 amd64）。`builder`（debootstrap /
+mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现。
+
+## 输入
+
+| 输入 | 说明 |
+| --- | --- |
+| `distro` | `debian` / `ubuntu` / `alpine`，留空=全部 |
+| `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版 |
+| `arch` | 架构名，留空=官方该套件的全部架构 |
+| `variant` | `rootfs` / `minirootfs` / `wsl`，留空=全部 |
+| `builder` | `debootstrap` / `mmdebstrap`，只影响 rootfs 变体的实现 |
+| `reuse` | `auto`（默认，只在只重建部分架构时合并已发布索引）/ `always` / `never`（整体覆盖，标签上其余平台会消失，仅用于救急） |
+| `publish` | 关掉时只构建、上传日志，不推注册表 |
+| `confirm` | 计划超过护栏（默认 20 个任务）时必须勾选 |
+
+## 范围解析：`scripts/build-plan.py`
+
+工作流不做任何清单维护，只把四个输入交给这一个脚本：
+
+- 套件清单从构建脚本自身读（`LIST_SUITES=1` / `--list-suites`），不会与脚本漂移。
+- 架构取自 `scripts/suite-arches.py`（官方 `Release` 的 `Architectures:`）。Alpine 只有
+  `--arch` 点名时才在计划阶段校验该架构；不点名时把“官方全集”交给发布脚本在下载前现查，
+  避免计划阶段的 HEAD 抖动导致少构建一个架构。
+- 未知取值直接报错并列出可选值，不做“猜一个”的降级。
+- 护栏：解析出的任务数超过 `MAX_JOBS`（默认 20）且没有 `confirm` 时，在**请求官方架构之前**
+  就失败，避免一次误触发跑 60 多个 job。
+- `latest` / `lts` 只给本次真的构建到的套件生成别名（`dists/stable`、`dists/oldstable`、
+  `meta-release`、`meta-release-lts`），不会每天做几次“目标不存在”的空操作。
+- 输出两份矩阵（rootfs / alpine）与一份人类可读计划；计划同时写进 Actions 的 run summary。
+
+## 任务
+
+```
+plan ─┬─ build-rootfs（矩阵：每套件一个 job，job 内架构串行，max-parallel 20）
+      ├─ build-alpine（矩阵：minirootfs 与 wsl 两种 kind）
+      └─ promote（仅当 publish 且 rootfs 构建成功）
+```
+
+- `build-rootfs`：`debootstrap`/`mmdebstrap` 构建 + `publish-rootfs.sh push`；远古套件
+  （buzz…slink）走 `debian-ancient.py`。超时 360 分钟。
+- `build-alpine`：`minirootfs` 用 `publish-alpine-image.sh` 下载官方 tarball 后合索引；
+  `wsl` 用 `docker/build-push-action`（`provenance: false`）。同一次运行里同时重建基础镜像
+  与 `wsl` 时，`wsl` 可能先拉到旧的 `alpine:latest`；需要严格先后时跑两次。
+- `promote`：只把已发布的套件索引 `skopeo copy --all` 成 `latest` / `lts`，digest 不变。
+
+## 只重建部分架构时的索引合并
+
+`arch` 选子集时，若按老逻辑直接推 `<suite>` 索引，标签上其余平台会一并消失。现在矩阵里带
+`reuse` 标记（选了子集才为真），发布脚本据此：
+
+1. `skopeo copy --all docker://<owner>/<distro>:<suite> oci:<layout>:<suite>` 把**已发布索引**
+   连同各架构清单拉回本地布局；
+2. `oci-rootfs-layout.py --merge` 只替换本次重建的平台，其余平台原样保留；
+3. `skopeo copy --all` 把合并后的索引推回去。
+
+因此 `distro=debian suite=bookworm arch=arm64` 只会重建 arm64，`debian:bookworm` 仍是 9 个
+架构；注册表里不会出现临时逐架构标签（GHCR 不允许删除被索引引用的清单）。首次发布（注册表
+里还没有该标签）会自动退化为普通发布。Alpine 走同一套逻辑（`--reuse-existing`）。
+
+探测已有标签用 `skopeo inspect` 加 3 次退避重试：只有“确认不存在”才当作首次发布，网络/权限
+错误直接终止发布，避免一次抖动被当成首次发布、把标签上其余平台覆盖掉。确实要整体覆盖时用
+`reuse=never`。
 
 ## 发布机制
 
 推送使用 OCI image layout + `skopeo copy --all`，不是 `docker import` + buildx：
 
 - 层是原始压缩 tarball，保持 `docker import` 等价的内容与体积。
-- 子清单按 digest 上传，注册表里只出现一个套件/版本标签；GHCR 不允许删除被索引引用的清单，
-  因此不能“先推逐架构标签再清理”。
+- 子清单按 digest 上传，注册表里只出现一个套件/版本标签。
 - 索引的平台条目由 `oci-rootfs-layout.py` 根据架构生成（x86_64→amd64、x86→386、armel→arm/v5、
-  armhf→arm/v7、ppc64el→ppc64le 等）。
+  armhf→arm/v7、ppc64el→ppc64le，Alpine 的 armhf 为 arm/v6）。
+- GHCR 推送与别名复制带 3 次指数退避；构建失败按 job 重跑（Actions「Re-run failed jobs」）。
+
+## 依赖与缓存
+
+- 构建依赖：`debootstrap`、`mmdebstrap`、`debian-archive-keyring`、`ubuntu-keyring`、
+  `qemu-user-binfmt`、`skopeo`；`qemu-user-static` 在 Ubuntu 26.04 上已是虚拟包，不再直接安装。
+- qemu：`docker/setup-qemu-action` 注册常见架构，`qemu-user-binfmt` 补 mipsel/ppc 等；
+  warty/hoary 的 i386 额外用 Debian 的 `qemu-i386-static`（条件里同时要求本次确实构建 i386）。
+- 缓存：`debootstrap` 的下载缓存按 `distro-suite-架构-hash(scripts)` 缓存；Alpine 没有编译
+  环节（下载约 20 MB），不占 Actions 缓存配额。
+- artifact：只上传 `*/logs/**`，不保留 rootfs tarball。
+
+## 与旧流程的差异
+
+- 原来的 `rootfs-images.yml` 与 `alpine-image.yml` 合并为 `images.yml`；后者原先会在
+  `Dockerfile.alpine` / `alpine.ico` 变更时随 push 自动发布，现在只手动触发。
+- 输入重命名：`distributions`→`distro`，`suites`→`suite`，`arches`→`arch`，新增 `variant`，
+  新增 `confirm`。
+- 默认不再是全量：默认必须给足维度；真正的全量需要显式 `confirm`。
+- 部分架构重建不再丢平台（增量合并）。
 
 ## 实测记录
 
-- 全量 `rootfs-images`（2026-11-18）：prepare + 62 个 build job + merge，**单次运行 64/64 全部成功**，
-  墙钟 38 分 53 秒。
+- 全量 `rootfs-images`（2026-11-18，旧工作流）：prepare + 62 个 build job + merge，
+  单次运行 64/64 全部成功，墙钟 38 分 53 秒。
 - 单套件 bookworm：9 架构索引，压缩层 31.63 MB，解包 94.5 MB，`apt update` / `apt install` 正常。
 - 全量运行中镜像偶发 502（aliyun 的单个 deb）；脚本会清理并重试该架构，最多 2 次。
+- 增量合并（本地布局验证）：两架构布局补建第三架构后为 3 条平台条目；重建同名架构时只替换
+  该条目的 digest，条目数不变。

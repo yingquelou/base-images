@@ -3,6 +3,9 @@
 预构建的 Debian / Ubuntu rootfs 与 Alpine 基础镜像，发布在 GitHub Packages 的容器仓库
 `ghcr.io/yingquelou/*`。所有包都是 public，可直接 `docker pull`。
 
+这里只维护 **Linux 分发本身的基础镜像**：python、gcc、node 之类基于这些镜像的派生镜像
+不在此仓库，请在各自项目里 `FROM` 上面的基础镜像。
+
 ## 镜像
 
 | 包 | 内容 | 标签 | 平台 |
@@ -80,6 +83,9 @@ docker pull ghcr.io/yingquelou/wsl:alpine
 
 ## 维护者文档
 
+构建与发布只有一个手动入口 `.github/workflows/images.yml`，push 不会自动发包；一次运行的范围由
+四元组 `distro-suite-arch-variant` 控制（只重建单个架构时，标签上其余架构由增量合并保留）。
+
 构建脚本、瘦身与包管理保证见 [docs/build.md](docs/build.md)；
-Actions 矩阵、架构解析、qemu/skopeo 依赖与发布机制见 [docs/ci.md](docs/ci.md)；
+Actions 矩阵、四元组语义、架构解析、qemu/skopeo 依赖与发布机制见 [docs/ci.md](docs/ci.md)；
 权限配置、手动运行、核对与排障见 [docs/operations.md](docs/operations.md)。
