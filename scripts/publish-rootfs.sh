@@ -35,7 +35,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REGISTRY="${REGISTRY:-ghcr.io}"
 OWNER="${IMAGE_OWNER:-yingquelou}"
-SOURCE_URL="${IMAGE_SOURCE:-https://github.com/yingquelou/docker-images}"
+SOURCE_URL="${IMAGE_SOURCE:-https://github.com/yingquelou/base-images}"
 OCI_HELPER="${OCI_LAYOUT_HELPER:-$SCRIPT_DIR/oci-rootfs-layout.py}"
 SKOPEO="${SKOPEO:-skopeo}"
 DRY_RUN="${DRY_RUN:-0}"

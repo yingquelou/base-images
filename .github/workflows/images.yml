@@ -277,7 +277,7 @@ jobs:
           retention-days: 7
 
   # Alpine：minirootfs 变体直接下载官方 tarball，按架构合成多架构索引。
-  # WSL 定制镜像（wsl:alpine）已移交 wsl-dockerd-rootfs 仓库，不在这里构建。
+  # WSL 定制镜像（wsl:alpine）已移交 wsl-images 仓库，不在这里构建。
   build-alpine:
     needs: plan
     if: ${{ needs.plan.outputs.alpine_count != '0' }}

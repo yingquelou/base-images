@@ -3,7 +3,7 @@
 - minirootfs：官方 minirootfs 原样下载，按架构合成一个多架构索引
 
 WSL 定制镜像（`wsl:alpine`）不在这里：WSL 专有的 wsl.conf / 发行版图标不属于「纯 OCI
-分发基础镜像」的职责，已移交给 wsl-dockerd-rootfs 仓库维护。
+分发基础镜像」的职责，已移交给 wsl-images 仓库维护。
 """
 
 from .. import api

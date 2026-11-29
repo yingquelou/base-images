@@ -140,7 +140,7 @@ VARIANTS = (_MAIN, _ANCIENT, _MINIMAL)
   独立镜像名意味着一个新的 GHCR 包，要么首次由本仓库创建，要么先给本仓库 Actions 写权限。
 
 WSL 这类带平台专有定制的镜像不要加进来：它不是纯 Linux 分发基础镜像，属于 WSL 场景，
-在 [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs) 维护。
+在 [wsl-images](https://github.com/yingquelou/wsl-images) 维护。
 
 Variant 全部字段：
 

@@ -36,7 +36,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REGISTRY="${REGISTRY:-ghcr.io}"
 OWNER="${IMAGE_OWNER:-yingquelou}"
-SOURCE_URL="${IMAGE_SOURCE:-https://github.com/yingquelou/docker-images}"
+SOURCE_URL="${IMAGE_SOURCE:-https://github.com/yingquelou/base-images}"
 VERSION="${ALPINE_VERSION:-}"
 ARCHES="${ALPINE_ARCHES:-}"
 UPDATE_LATEST="${ALPINE_LATEST:-1}"

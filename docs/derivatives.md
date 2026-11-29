@@ -5,7 +5,7 @@ minirootfs）。gcc、python 这类“在基础镜像之上再装东西”的镜
 [下游仓库](#下游仓库怎么接)构建。
 
 WSL 定制镜像（`wsl:<distro>`，带 `wsl.conf` 与发行版图标）也不在本仓库：它不是「纯 Linux
-分发」，而是 WSL 场景的产物，由 [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs)
+分发」，而是 WSL 场景的产物，由 [wsl-images](https://github.com/yingquelou/wsl-images)
 维护（它同时消费这份清单里的 `alpine` 作为底座）。
 
 ## 三层分工
@@ -14,9 +14,9 @@ WSL 定制镜像（`wsl:<distro>`，带 `wsl.conf` 与发行版图标）也不�
 
 | 层 | 仓库 | 产物 |
 | --- | --- | --- |
-| L3 纯 OCI 分发基础镜像 | docker-images（本仓库） | `<distro>:<suite>`（debian / ubuntu / deepin / alpine） |
-| L2 派生镜像 | [compiler-images](https://github.com/yingquelou/compiler-images) | `<variant>:<suite>`（gcc / clang / node） |
-| L1 WSL 基础镜像 + L0 dockerd rootfs | [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs) | `wsl:<distro>`、`wsl-dockerd-rootfs:<distro>` |
+| L3 纯 OCI 分发基础镜像 | base-images（本仓库） | `<distro>:<suite>`（debian / ubuntu / deepin / alpine） |
+| L2 派生镜像 | [toolchain-images](https://github.com/yingquelou/toolchain-images) | `<variant>:<suite>`（gcc / clang / node） |
+| L1 WSL 基础镜像 + L0 dockerd rootfs | [wsl-images](https://github.com/yingquelou/wsl-images) | `wsl:<distro>`、`wsl-dockerd-rootfs:<distro>` |
 
 下游只读本仓库的 `base-images.json` 拿底座，不各自维护发行版清单；注册表回收逻辑也只有
 `scripts/registry-gc.py` 一份，另外两个仓库的 `gc.yml` 直接取它。三者的同名工作流派生关系
@@ -133,7 +133,7 @@ image_ref = ghcr.io/yingquelou/<derived>:<suite>      例：gcc:bookworm
 `variant` 与镜像名一一对应，矩阵可读性与本仓库一致。若要一仓多变体，标签用
 `<suite>-<variant>`，但不要引入 `-<arch>` 后缀——架构只作为索引里的 platform 存在。
 
-参考实现：[`compiler-images`](../compiler-images)（gcc / clang / node）。它按本文的契约
+参考实现：[`toolchain-images`](../toolchain-images)（gcc / clang / node）。它按本文的契约
 消费清单——`family` 决定装包命令、`platforms` 决定 buildx 平台、`tags` 里的 `latest`
 决定别名标签——没有任何发行版清单或架构翻译表；加一个变体只加一个 spec 文件。
 
@@ -162,7 +162,7 @@ FROM ghcr.io/yingquelou/alpine:latest      # 浮动别名，拿不到版本与�
 | 事项 | 本仓库 | 下游仓库 |
 | --- | --- | --- |
 | Debian/Ubuntu/deepin rootfs、Alpine minirootfs | 构建、发布 | 消费 |
-| `wsl:alpine` 等 WSL 定制镜像 | —（已移交） | 由 wsl-dockerd-rootfs 构建 |
+| `wsl:alpine` 等 WSL 定制镜像 | —（已移交） | 由 wsl-images 构建 |
 | gcc / python / node / rust 等工具链镜像 | — | 构建、发布 |
 | 套件清单、官方架构解析 | 维护（唯一来源） | 读清单 |
 | 基础镜像的 `latest` / `lts` 别名 | 维护 | 消费 |

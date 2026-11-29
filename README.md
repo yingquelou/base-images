@@ -4,11 +4,11 @@
 Packages 的容器仓库 `ghcr.io/yingquelou/*`。所有包都是 public，可直接 `docker pull`。
 
 每个发行版一个包，包名就是发行版名；当前覆盖 Debian、Ubuntu、deepin、Alpine，
-以后新增发行版沿用同一套约定（见 [docs/extending.md](https://github.com/yingquelou/docker-images/blob/master/docs/extending.md)）。
+以后新增发行版沿用同一套约定（见 [docs/extending.md](https://github.com/yingquelou/base-images/blob/master/docs/extending.md)）。
 
 这里只有**发行版本身**。gcc、clang、node 之类的工具链镜像由
-[compiler-images](https://github.com/yingquelou/compiler-images) 在这些底座之上派生；
-WSL 定制镜像在 [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs)。
+[toolchain-images](https://github.com/yingquelou/toolchain-images) 在这些底座之上派生；
+WSL 定制镜像在 [wsl-images](https://github.com/yingquelou/wsl-images)。
 
 ## 镜像
 
@@ -95,8 +95,8 @@ docker run --rm -it --platform linux/arm64 ghcr.io/yingquelou/deepin:crimson bas
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/build.md](https://github.com/yingquelou/docker-images/blob/master/docs/build.md) | 构建脚本、瘦身与包管理保证 |
-| [docs/extending.md](https://github.com/yingquelou/docker-images/blob/master/docs/extending.md) | 新增发行版 / 变体 |
-| [docs/ci.md](https://github.com/yingquelou/docker-images/blob/master/docs/ci.md) | Actions 矩阵、架构解析、发布机制 |
-| [docs/operations.md](https://github.com/yingquelou/docker-images/blob/master/docs/operations.md) | 权限、手动运行、核对、排障、注册表回收 |
-| [docs/derivatives.md](https://github.com/yingquelou/docker-images/blob/master/docs/derivatives.md) | 三层分工与下游如何消费清单 |
+| [docs/build.md](https://github.com/yingquelou/base-images/blob/master/docs/build.md) | 构建脚本、瘦身与包管理保证 |
+| [docs/extending.md](https://github.com/yingquelou/base-images/blob/master/docs/extending.md) | 新增发行版 / 变体 |
+| [docs/ci.md](https://github.com/yingquelou/base-images/blob/master/docs/ci.md) | Actions 矩阵、架构解析、发布机制 |
+| [docs/operations.md](https://github.com/yingquelou/base-images/blob/master/docs/operations.md) | 权限、手动运行、核对、排障、注册表回收 |
+| [docs/derivatives.md](https://github.com/yingquelou/base-images/blob/master/docs/derivatives.md) | 三层分工与下游如何消费清单 |

@@ -255,7 +255,7 @@ def main(argv):
                              "只影响默认 CMD：alpine=sh，其余=bash")
     parser.add_argument("--shell", default="",
                         help="覆盖导入后的 CMD 解释器（默认 alpine=sh，其余=bash）")
-    parser.add_argument("--source", default="https://github.com/yingquelou/docker-images",
+    parser.add_argument("--source", default="https://github.com/yingquelou/base-images",
                         help="org.opencontainers.image.source 标签值")
     parser.add_argument("--arch", action="append", default=[], metavar="ARCH=PATH",
                         help="架构与对应 rootfs tarball，可重复")

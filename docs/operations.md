@@ -6,9 +6,9 @@
 - 仓库设置 Settings → Actions → General → Workflow permissions 必须是
   **Read and write permissions**（`default_workflow_permissions: write`）。
 - **已存在的包**需要在各包的 Package settings → Manage Actions access 里把
-  `yingquelou/docker-images` 加为 **Write**；否则 `GITHUB_TOKEN` 会报
+  `yingquelou/base-images` 加为 **Write**；否则 `GITHUB_TOKEN` 会报
   `denied: permission_denied: write_package`。新建包由 Actions 首次推送时会自动获得写权限。
-  需要授权的包：`debian`、`ubuntu`、`deepin`、`alpine`（`wsl` 已移交给 wsl-dockerd-rootfs，授权在该仓库做）。
+  需要授权的包：`debian`、`ubuntu`、`deepin`、`alpine`（`wsl` 已移交给 wsl-images，授权在该仓库做）。
 - 包的可见性：现有四个包均为 public；新标签继承包可见性。新建包默认 private，需要手动改 public。
 - 镜像带 `org.opencontainers.image.source` 标签，新版本会自动关联到本仓库。
 
