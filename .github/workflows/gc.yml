@@ -56,7 +56,9 @@ jobs:
 
       - name: Sweep
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 删版本要 delete:packages，工作流令牌没有这个权限（会 404）。
+          # 配了 GHCR_TOKEN(PAT) 就真删；没配也能跑，只是 apply 会明确报错。
+          GH_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
           IMAGE_OWNER: ${{ github.repository_owner }}
           PACKAGES: ${{ steps.scope.outputs.packages }}
           APPLY: ${{ inputs.apply }}

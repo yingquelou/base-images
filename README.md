@@ -7,6 +7,20 @@
 不在此仓库，请在各自项目里 `FROM` 上面的基础镜像。两者的边界与下游如何跟进（四元组里的
 `variant` 维度、基础镜像清单）见 [docs/derivatives.md](docs/derivatives.md)。
 
+## 体系
+
+同一套四元组契约下有三个仓库，分工固定：
+
+| 层 | 仓库 | 产物 |
+| --- | --- | --- |
+| L3 纯 OCI 分发基础镜像 | 本仓库 | `<distro>:<suite>`（debian / ubuntu / deepin / alpine） |
+| L2 派生镜像 | [compiler-images](https://github.com/yingquelou/compiler-images) | `<variant>:<suite>`（gcc / clang / node） |
+| L1 WSL 基础镜像 + L0 dockerd rootfs | [wsl-dockerd-rootfs](https://github.com/yingquelou/wsl-dockerd-rootfs) | `wsl:<distro>`、`wsl-dockerd-rootfs:<distro>` |
+
+下游只读本仓库的 `base-images.json` 拿底座，不各自维护发行版清单；注册表回收逻辑也只有
+`scripts/registry-gc.py` 一份，另外两个仓库的 `gc.yml` 直接取它。三者的同名工作流派生关系
+写在一个 GitHub Project 里，`scripts/project-sync.sh` 可重复执行来建立/校正它。
+
 ## 镜像
 
 | 包 | 内容 | 标签 | 平台 |
