@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
         --decl)    DECL=$2; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --prune)   PRUNE=1; shift ;;
-        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)         echo "未知参数：$1" >&2; exit 2 ;;
     esac
 done
