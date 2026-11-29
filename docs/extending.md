@@ -124,8 +124,13 @@ python3 scripts/repo-topics.py --apply  # 写回远端
 
 `.github/topics.json` 里只声明固定项（角色类 `docker` / `oci` / `multi-arch` 等），
 派生项不必写。别再用 `gh api -X PUT .../topics` 手工改：那个接口是**整体覆盖**语义，
-漏抄一项就静默丢 topic。三个仓库的定期对账在 `.github/workflows/topics.yml` 里
-（每周一盘点，有差异只打 warning，不自动写——写 topics 需要带 repo 权限的 PAT）。
+漏抄一项就静默丢 topic。
+
+三个仓库的定期对账在 `.github/workflows/topics.yml`，分工跟 `gc.yml` 一样是
+**盘点自动、写回手动**：每周一比对一次，有差异只打 warning。要真写有两条路——本地跑
+`scripts/repo-topics.py --apply`（用你自己的 gh 凭据），或者给仓库配
+`secrets.TOPICS_TOKEN`（PAT，需 `repo` 权限）后在 Actions 里勾 `apply`。
+内置令牌写不了 topics，没有 PAT 时勾 apply 会直接失败并说明原因。
 
 ## 二、已有发行版新增变体
 

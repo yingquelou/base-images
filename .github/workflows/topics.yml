@@ -3,21 +3,27 @@ name: topics
 # 仓库 topics 的声明式对账。判定与写回只有一份实现：scripts/repo-topics.py；
 # 三个仓库各自仓库根的 .github/topics.json 是清单，这里逐个比对。
 #
-# 默认只报告差异（有差异打 ::warning::，不写远端）；要真写就手动 dispatch 并勾 apply。
-# 写 topics 需要带 repo 权限的 PAT —— Actions 内置的 GITHUB_TOKEN 没有
-# Administration 权限，PUT 会 404，所以优先用 GHCR_TOKEN。
+# 分工与 gc.yml 一致：**盘点自动、写回手动**。
+# 每周一自动比对，有差异打 ::warning::；要真写有两条路：
+#   1) 本地跑 `python3 scripts/repo-topics.py --apply`（用你的 gh 登录凭据）
+#   2) 给本仓库配 secrets.TOPICS_TOKEN（PAT，需 repo 权限），然后 dispatch 勾 apply
+#
+# 为什么不默认带 PAT：写 topics 需要 Administration 权限，Actions 内置的
+# GITHUB_TOKEN 没有（PUT 会 403 Resource not accessible by integration），
+# 所以没有 TOPICS_TOKEN 时勾 apply 会直接报错并说明原因，而不是静默失败。
 
 on:
   workflow_dispatch:
     inputs:
       apply:
-        description: '真的写回（不勾=只报告差异）'
+        description: '真的写回（需要 secrets.TOPICS_TOKEN；不勾=只报告差异）'
         type: boolean
         default: false
       prune:
         description: '删掉未声明的 topic（不勾=只补不删）'
         type: boolean
         default: false
+
   schedule:
     - cron: '17 5 * * 1'
 
@@ -51,11 +57,18 @@ jobs:
 
       - name: Sync topics
         env:
-          GH_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.TOPICS_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_PAT: ${{ secrets.TOPICS_TOKEN != '' }}
           APPLY: ${{ inputs.apply }}
           PRUNE: ${{ inputs.prune }}
         run: |
           set -uo pipefail
+
+          if [ "${APPLY}" = "true" ] && [ "${HAS_PAT}" != "true" ]; then
+            echo "::error::勾了 apply，但 secrets.TOPICS_TOKEN 未配置。写 topics 需要带 repo 权限的 PAT；"
+            echo "::error::要么在仓库 Settings → Secrets 里加 TOPICS_TOKEN，要么取消勾选后本地跑 scripts/repo-topics.py --apply。"
+            exit 1
+          fi
 
           flags=()
           [ "${APPLY}" = "true" ] && flags+=(--apply)

@@ -143,8 +143,9 @@ def call(method, url, token, body=None):
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
         if exc.code in (403, 404) and method == "PUT":
-            die("写入 %s 被拒（HTTP %d）。topics 需要带 repo 权限的 PAT，"
-                "Actions 内置的 GITHUB_TOKEN 没有 Administration 权限。\n%s"
+            die("写入 %s 被拒（HTTP %d）。topics 需要带 repo 权限的 PAT；"
+                "Actions 内置的 GITHUB_TOKEN 只有 installation 权限，会返回 "
+                "403 Resource not accessible by integration。\n%s"
                 % (url, exc.code, detail))
         die("%s %s -> HTTP %d: %s" % (method, url, exc.code, detail))
     except urllib.error.URLError as exc:
