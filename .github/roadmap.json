@@ -1,0 +1,43 @@
+{
+  "title": "Linux 镜像体系",
+  "legacy_titles": ["docker-images 镜像体系"],
+  "short_description": "Linux 镜像体系：基础镜像 → 工具链 / WSL 的分层产物总览与开发路线",
+  "repos": ["base-images", "toolchain-images", "wsl-images"],
+  "items": [
+    {
+      "title": "分层坐标：四元组与全量清单契约",
+      "status": "Done",
+      "body": "用 `<distro>-<suite>-<arch>-<variant>` 作为所有计划与发布的坐标，`build-plan.py --manifest` 输出全量目录 `base-images.json`——不按四元组过滤，下游拿到的就是全部可选项。\n\n最初的清单只输出被过滤后的目标，导致下游构建 deb 系时报「清单里没有 debian」。改成全量目录后生成变慢（129s），于是把 66 个套件的 Release 探测改成 16 路并行，降到 52s；单个套件探测失败只 warn、不中断。\n\n验收：`build-plan.py --manifest | jq '.targets|length'` 稳定输出，下游能解析到任意发行版。"
+    },
+    {
+      "title": "增量发布：digest 推送 + 索引合并",
+      "status": "Done",
+      "body": "单平台重建原先靠临时标签 `staging-<suite>` 占位，事后再清理——中间产物会短暂出现在包版本列表里，还要靠 GC 兜底。\n\n改成 `--output type=image,push-by-digest=true` 直接推子清单，从 `--metadata-file` 取 `containerimage.digest`，再用 `buildx imagetools create` 把它和已发布索引合并，未重建平台保留原 digest。中间产物不占任何标签，`Job.staging` 与 `--staging` 参数一并删掉。\n\n验收：发布后索引里没有 staging 标签，未重建平台的 digest 与发布前一致。"
+    },
+    {
+      "title": "注册表回收：可达性判定",
+      "status": "Done",
+      "body": "`scripts/registry-gc.py` 从真实标签出发沿索引递归展开，只删走不到的版本——这样重发后变孤儿的旧索引、以及挂在旧子清单上的逐架构标签都能收掉，而有引用的版本不会被误删。\n\n默认演练，`--apply` 才真删，`--min-age-hours`（默认 6）保护刚发布的版本。`gc.yml` 每周一盘点三个仓库，有待删只打 warning、不自动删：删包版本需要 `delete:packages`，工作流内置令牌拿不到（404）。\n\n验收：演练输出「N 个版本，可达 M，待删 K」，稳态下 K=0。"
+    },
+    {
+      "title": "体系关联：三仓归一与包归属修正",
+      "status": "Done",
+      "body": "把三层产物收进同一个 Project，并按职责改名：`base-images` / `toolchain-images` / `wsl-images`（原名 docker-images / compiler-images / wsl-dockerd-rootfs 保留 301）。\n\n两个包层面的坑：一是 GHCR 只在用 Actions 内置令牌推送时才把包关联到发起 workflow 的仓库，`wsl` 包因为最早由 base-images 创建而一直挂在那边，改用 `GITHUB_TOKEN` 登录后删包重建才修正；二是 buildx 默认附加 provenance attestation，导致镜像出现 `unknown/unknown` 平台，关掉 `--provenance` / `--sbom` 后清零。\n\n验收：9 个包的 `repository.full_name` 指向新仓库，旧 URL 301，包页面展示各自仓库的 README。"
+    },
+    {
+      "title": "声明式元数据：topics 从声明派生",
+      "status": "Done",
+      "body": "`PUT /repos/{owner}/{repo}/topics` 是整体覆盖语义，手工改漏抄一项就静默丢 topic；新增发行版还要记得回来改列表，属于「文档里写着要维护」的隐性负担。\n\n改为各仓 `.github/topics.json` 只声明固定项，派生项自动生成：base-images 从 `buildplan/specs/*.py` 取发行版，wsl-images 从根目录 `Dockerfile.*` 后缀取，toolchain-images 从 `derivedplan/specs/*.py` 取工具名。`scripts/repo-topics.py` 做「读回 → 算差异 → 整体写回」，默认只报告（退出码 3），`--apply` 才写；未声明的既有项默认保留，`--prune` 才删。`topics.yml` 每周一对账，有差异只 warning。\n\n验收：三仓 `repo-topics.py --decl .github/topics.json` 均无差异。"
+    },
+    {
+      "title": "删除类操作自动化（需 PAT）",
+      "status": "Todo",
+      "body": "现状：`gc --apply`、topics 写回、本 Project 写入三条路径都要人工在本地跑，因为工作流内置令牌没有对应权限——分别需要 `delete:packages`、Administration、`project`。当前策略是「盘点自动、写入手动」，已经把误删风险降到最低，但每次都要回到本地。\n\n目标：配一个覆盖上述 scope 的细粒度 PAT 落到 secrets，让三条路径都能在 Actions 里手动 dispatch 执行，同时保持默认演练、显式勾选才写。\n\n验收：Actions 里勾 `apply` 即可完成删除与写回，不需要本地介入；未勾选时行为与现在完全一致。"
+    },
+    {
+      "title": "历史逐架构标签清理",
+      "status": "Todo",
+      "body": "ubuntu / debian 上仍有一批冻结的逐架构标签（`<suite>-amd64`、`<suite>-i386`、`lenny-i386` 之类），是旧发布方式的产物，已不再更新。\n\n处理原则：逐个评估是「重发对应索引使其子清单变孤儿后回收」，还是「仍在被引用、保留」。上一轮 alpine `3.24.2` 走的就是前者——重发成 9 架构索引后，旧子清单上的 `3.24.2-x86` / `-x86_64` 随孤儿一起删掉了。\n\n验收：包标签列表里只剩套件级标签，`registry-gc.py` 演练无待删；仍在用的历史标签在 `docs/operations.md` 的冻结标签清单里有记录。"
+    }
+  ]
+}

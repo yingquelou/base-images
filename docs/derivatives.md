@@ -20,7 +20,18 @@ WSL 定制镜像（`wsl:<distro>`，带 `wsl.conf` 与发行版图标）也不�
 
 下游只读本仓库的 `base-images.json` 拿底座，不各自维护发行版清单；注册表回收逻辑也只有
 `scripts/registry-gc.py` 一份，另外两个仓库的 `gc.yml` 直接取它。三者的同名工作流派生关系
-写在一个 GitHub Project 里，`scripts/project-sync.sh` 可重复执行来建立/校正它。
+写在一个 GitHub Project 里（「Linux 镜像体系」）。
+
+Project 只是渲染结果，内容全在 Git 里：
+
+| 文件 | 内容 |
+| --- | --- |
+| `.github/project-readme.md` | 项目顶部说明：分层表、不变量、已知限制 |
+| `.github/roadmap.json` | 路线条目：标题 / 状态（`Done`·`Todo`）/ 正文（做了什么、为什么、怎么验收） |
+
+`scripts/project-sync.sh` 按标题幂等对账：`--dry-run` 只报差异，`--prune` 才删声明里已不存在的
+条目。**不要在网页上直接改条目**——下次对账会被声明覆盖。这个脚本只在本地跑：Project 即使
+只读也要 `read:project`，Actions 内置的 `GITHUB_TOKEN` 拿不到（`gh auth refresh -s project`）。
 
 这条边界不只是仓库划分，也决定了四元组里 `variant` 这一维的含义：在本仓库它是基础镜像的
 形态（`rootfs` / `minirootfs`），在下游仓库它是派生变体的名字（`gcc` / `python` …）。
