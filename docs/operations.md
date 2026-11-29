@@ -128,9 +128,13 @@ GH_TOKEN=... python3 scripts/registry-gc.py --package debian --apply
 
 - `debian:forky`：此前 `debian:latest` 指向的 testing 内容；脚本只构建 stable/oldstable 与归档套件。
 - `ubuntu:stonking`：此前 `ubuntu:latest` 指向的 26.10；官方 `meta-release` 未列入该版本。
-- `alpine:3.24.2`、`alpine:3.24.2-x86_64`、`alpine:3.24.2-x86`：历史补丁版本；`3.24.2-x86`
-  的平台标记是旧的 `linux/x86`，保持原样。
+- `alpine:3.24.2`：**已重建**为官方全量 9 架构的多架构索引（此前那批只含
+  `linux/x86`、`linux/x86_64` 两个平台）。它原来挂着的 `alpine:3.24.2-x86_64`、
+  `alpine:3.24.2-x86` 是打在索引子清单上的逐架构标签，重发后旧子清单变孤儿，
+  这两个标签已随之删除——删除它们不会破坏任何索引。
 - `ubuntu:<suite>-amd64` / `-i386`（88 个）与 `debian:lenny-i386`：旧的逐架构标签，已停止更新，
   内容会停留在旧构建，不要用于新部署。
 
-不删除这些标签：GHCR 只能按版本删除且不可恢复，误删会直接断掉现有引用。
+不删除这些标签：GHCR 只能按版本删除且不可恢复，误删会直接断掉现有引用。唯一的例外是
+**索引子清单上的逐架构标签**——索引重建后它们指向的子清单已不在任何索引里，删标签只是
+回收孤儿，不会让别的引用失效（`registry-gc.py` 的演练会先把这类版本标成「待删」）。

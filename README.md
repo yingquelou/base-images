@@ -100,9 +100,9 @@ docker run --rm -it --platform linux/arm64 ghcr.io/yingquelou/deepin:crimson bas
 - deepin 的源默认不做签名校验（`[trusted=yes]`）：官方没有稳定的 keyring 分发路径，
   传输仍有 TLS；需要校验时用 `DEEPIN_KEYRING` 指定本地 gpg。
 - 镜像不含 buildx attestation（`provenance` 已关闭）。
-- 历史上的逐架构标签（Ubuntu 的 `<suite>-amd64` / `-i386`、`debian:lenny-i386`、
-  `alpine:3.24.2-x86*`）已冻结、不再更新；`latest` / `lts` 不再指向 `debian:forky`、
-  `ubuntu:stonking` 这类历史标签。完整清单见
+- 历史上的逐架构标签（Ubuntu 的 `<suite>-amd64` / `-i386`、`debian:lenny-i386`）已冻结、
+  不再更新；`alpine:3.24.2-x86*` 那批已随 `3.24.2` 重建为 9 架构索引一并删除。
+  `latest` / `lts` 不再指向 `debian:forky`、`ubuntu:stonking` 这类历史标签。完整清单见
   [docs/operations.md](docs/operations.md#冻结标签)。
 
 ## 维护者文档
