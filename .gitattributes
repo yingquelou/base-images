@@ -7,3 +7,4 @@
 *.yaml  text eol=lf
 # 文档统一 LF：避免 autocrlf=true 的机器一改就是整文件重写
 *.md    text eol=lf
+*.json  text eol=lf

@@ -114,21 +114,18 @@ README 的镜像表、[derivatives.md](derivatives.md) 的“已发布的基础�
 [ci.md](ci.md) 的输入说明各加一行。文档里不再需要维护“发行版枚举”——它们都在
 `--list-distros` 的输出里。
 
-**仓库 topics 也要补一条发行版名**（如 `fedora`）。它是搜索关键词而不是承诺，所以只放
-当前确实发布的发行版，新增一个就补一个。topics 接口是**整体覆盖**语义，必须读回再合并，
-只发新增项会把其余的删掉：
+**仓库 topics 不用手改列表。** 发行版名从 `scripts/buildplan/specs/*.py` 自动派生，
+新增 spec 落地后跑一次同步即可：
 
 ```bash
-# 1) 读回现值
-gh api repos/yingquelou/base-images/topics --jq '{names: .names}' > names.json
-# 2) 在 names 里加 "fedora"（保持其余项不变）
-# 3) 整体写回
-gh api -X PUT repos/yingquelou/base-images/topics --input names.json
+python3 scripts/repo-topics.py          # 只报告差异（有差异时退出码 3）
+python3 scripts/repo-topics.py --apply  # 写回远端
 ```
 
-现状是 13 个 topic：角色类（`docker` `oci` `container-images` `linux` `rootfs` `minirootfs`
-`multi-arch` `ghcr` `buildx`）+ 发行版类（`debian` `ubuntu` `deepin` `alpine`）。角色类基本
-不动，只有发行版类需要跟。
+`.github/topics.json` 里只声明固定项（角色类 `docker` / `oci` / `multi-arch` 等），
+派生项不必写。别再用 `gh api -X PUT .../topics` 手工改：那个接口是**整体覆盖**语义，
+漏抄一项就静默丢 topic。三个仓库的定期对账在 `.github/workflows/topics.yml` 里
+（每周一盘点，有差异只打 warning，不自动写——写 topics 需要带 repo 权限的 PAT）。
 
 ## 二、已有发行版新增变体
 

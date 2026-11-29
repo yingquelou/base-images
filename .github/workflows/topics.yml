@@ -1,0 +1,83 @@
+name: topics
+
+# 仓库 topics 的声明式对账。判定与写回只有一份实现：scripts/repo-topics.py；
+# 三个仓库各自仓库根的 .github/topics.json 是清单，这里逐个比对。
+#
+# 默认只报告差异（有差异打 ::warning::，不写远端）；要真写就手动 dispatch 并勾 apply。
+# 写 topics 需要带 repo 权限的 PAT —— Actions 内置的 GITHUB_TOKEN 没有
+# Administration 权限，PUT 会 404，所以优先用 GHCR_TOKEN。
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: '真的写回（不勾=只报告差异）'
+        type: boolean
+        default: false
+      prune:
+        description: '删掉未声明的 topic（不勾=只补不删）'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: topics
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          # 公开仓库，工作流令牌够用；只需要清单和 specs/ 供派生
+          repository: yingquelou/toolchain-images
+          path: repos/toolchain-images
+          sparse-checkout: |
+            .github
+            scripts
+
+      - uses: actions/checkout@v4
+        with:
+          # 这个仓库要在根目录读 Dockerfile.<distro> 派生发行版名，整仓拉（本身很小）
+          repository: yingquelou/wsl-images
+          path: repos/wsl-images
+
+      - name: Sync topics
+        env:
+          GH_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          APPLY: ${{ inputs.apply }}
+          PRUNE: ${{ inputs.prune }}
+        run: |
+          set -uo pipefail
+
+          flags=()
+          [ "${APPLY}" = "true" ] && flags+=(--apply)
+          [ "${PRUNE}" = "true" ] && flags+=(--prune)
+
+          drift=0
+          sync() {
+            local decl=$1 repo=$2
+            echo "--- ${repo} ---"
+            python3 scripts/repo-topics.py --decl "${decl}" --repo "${repo}" "${flags[@]}"
+            local rc=$?
+            case ${rc} in
+              0) ;;
+              3) drift=1 ;;          # 有差异且未写入
+              *) echo "::error::${repo} 对账失败（退出码 ${rc}）"; exit ${rc} ;;
+            esac
+          }
+
+          sync .github/topics.json yingquelou/base-images
+          sync repos/toolchain-images/.github/topics.json yingquelou/toolchain-images
+          sync repos/wsl-images/.github/topics.json yingquelou/wsl-images
+
+          if [ ${drift} -eq 1 ]; then
+            echo "::warning::有仓库的 topics 与 .github/topics.json 不一致；确认后手动 dispatch 并勾 apply"
+          fi

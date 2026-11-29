@@ -1,0 +1,16 @@
+{
+  "topics": [
+    "docker",
+    "oci",
+    "container-images",
+    "linux",
+    "rootfs",
+    "minirootfs",
+    "multi-arch",
+    "ghcr",
+    "buildx"
+  ],
+  "derive": [
+    "scripts/buildplan/specs/*.py"
+  ]
+}
