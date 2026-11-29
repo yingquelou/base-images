@@ -114,6 +114,22 @@ README 的镜像表、[derivatives.md](derivatives.md) 的“已发布的基础�
 [ci.md](ci.md) 的输入说明各加一行。文档里不再需要维护“发行版枚举”——它们都在
 `--list-distros` 的输出里。
 
+**仓库 topics 也要补一条发行版名**（如 `fedora`）。它是搜索关键词而不是承诺，所以只放
+当前确实发布的发行版，新增一个就补一个。topics 接口是**整体覆盖**语义，必须读回再合并，
+只发新增项会把其余的删掉：
+
+```bash
+# 1) 读回现值
+gh api repos/yingquelou/base-images/topics --jq '{names: .names}' > names.json
+# 2) 在 names 里加 "fedora"（保持其余项不变）
+# 3) 整体写回
+gh api -X PUT repos/yingquelou/base-images/topics --input names.json
+```
+
+现状是 13 个 topic：角色类（`docker` `oci` `container-images` `linux` `rootfs` `minirootfs`
+`multi-arch` `ghcr` `buildx`）+ 发行版类（`debian` `ubuntu` `deepin` `alpine`）。角色类基本
+不动，只有发行版类需要跟。
+
 ## 二、已有发行版新增变体
 
 改该发行版 spec 的 `VARIANTS`，声明新变体属于哪个 `pipeline`。例如给 Debian 加一个
