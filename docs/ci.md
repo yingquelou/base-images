@@ -33,7 +33,7 @@ mmdebstrap）不是四元组的一维，它只是 `rootfs` 变体的两种实现
 | 输入 | 说明 |
 | --- | --- |
 | `distro` | 留空=全部；取值见 `python3 scripts/build-plan.py --list-distros`（当前是 Debian / Ubuntu / deepin / Alpine） |
-| `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`deepin:crimson`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版 |
+| `suite` | 套件或版本，可写 `bookworm`、`ubuntu:noble`、`deepin:crimson`、`alpine:3.24.4`、`alpine:3.24`（系列→最新补丁）；留空=该发行版全集，Alpine 留空=官方最新稳定版。点名就只构建点名的版本，范围不隐式放大（Alpine 也不会顺手带上 latest） |
 | `arch` | 架构名，留空=官方该套件的全部架构 |
 | `variant` | `rootfs` / `minirootfs`，留空=全部 |
 | `builder` | `debootstrap` / `mmdebstrap`，只影响 rootfs 变体的实现 |

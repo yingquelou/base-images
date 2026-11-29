@@ -33,11 +33,13 @@ class _VersionPattern:
 
 
 def enumerate_targets(builder, suite_tokens):
-    """默认只取官方最新稳定版，点名时才追加历史版本。"""
+    """不点名时取官方最新稳定版；点名则只构建点名的版本，范围不隐式放大。
+
+    latest 仍然要解析：`alpine:latest` 别名只在该版本恰好是官方最新稳定版时才移动
+    （见 publish-alpine-image.sh），所以即使只重发一个历史补丁也需要它。
+    """
     latest = api.alpine_latest_version()
     versions = []
-    if latest:
-        versions.append(latest)
     for token in api.suite_tokens_for(_NAME, suite_tokens,
                                       plain_pattern=_VersionPattern()):
         if api.VERSION_RE.match(token):
@@ -53,7 +55,9 @@ def enumerate_targets(builder, suite_tokens):
             versions.append(version)
 
     if not versions:
-        api.die("无法从 %s/latest-stable 解析 Alpine 最新稳定版（网络不可用？）" % api.ALPINE_CDN)
+        if not latest:
+            api.die("无法从 %s/latest-stable 解析 Alpine 最新稳定版（网络不可用？）" % api.ALPINE_CDN)
+        versions.append(latest)
 
     targets = []
     for version in versions:
