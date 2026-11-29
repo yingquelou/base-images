@@ -1,7 +1,10 @@
-# Debian / Ubuntu / deepin / Alpine 基础镜像
+# Linux 发行版基础镜像
 
-预构建的 Linux 发行版 rootfs 与 Alpine minirootfs，发布在 GitHub Packages 的容器仓库
-`ghcr.io/yingquelou/*`。所有包都是 public，可直接 `docker pull`。
+预构建的 Linux 发行版根文件系统（rootfs，Alpine 为官方 minirootfs），发布在 GitHub
+Packages 的容器仓库 `ghcr.io/yingquelou/*`。所有包都是 public，可直接 `docker pull`。
+
+每个发行版一个包，包名就是发行版名；当前覆盖 Debian、Ubuntu、deepin、Alpine，
+以后新增发行版沿用同一套约定（见 [docs/extending.md](https://github.com/yingquelou/docker-images/blob/master/docs/extending.md)）。
 
 这里只有**发行版本身**。gcc、clang、node 之类的工具链镜像由
 [compiler-images](https://github.com/yingquelou/compiler-images) 在这些底座之上派生；
