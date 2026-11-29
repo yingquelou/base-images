@@ -106,6 +106,11 @@ rootfs 构建阶段只清理缓存、文档、语言包和临时文件，保证�
 - deepin 的架构由 `community-packages.deepin.com` 的 Release 决定（crimson/beige 为
   `i386 amd64 arm64 riscv64 loong64`，apricot 只有 `amd64 i386`）；riscv64/loong64 需要
   qemu-user 对应的静态二进制，CI 的 `qemu-user-binfmt` 已包含。
+- **beige 的 i386 只声明不可用**：Release 写着 i386，但 `main/binary-i386/Packages` 里
+  没有 `dpkg`（amd64 有 `1.22.6deepin3`），mmdebstrap 会在依赖求解阶段报
+  `Unable to satisfy dependencies` 并整 job 失败。deepin spec 里的 `ARCH_EXCLUDE`
+  把这条排除在计划之外，所以 `deepin:beige` 只有 4 个架构。
+  核对方法：`curl .../beige/dists/beige/main/binary-i386/Packages | grep ^Package:\ dpkg`。
 - deepin 站点不支持 `HEAD` 请求（返回 404），探测架构必须用 `GET`；`suite-arches.py` 与
   构建脚本都按这个约定写。
 - 现代套件的 i386 在 amd64 runner 上由内核 IA32 兼容直接原生执行，**不需要** `qemu-i386`

@@ -59,7 +59,8 @@
 | Ubuntu bionic | amd64、arm64、armhf、i386、ppc64el、s390x |
 | Ubuntu focal 及之后 | amd64、arm64、armhf、i386、ppc64el、riscv64、s390x |
 | Ubuntu 其他归档套件 | amd64、i386 |
-| deepin crimson / beige | i386、amd64、arm64、riscv64、loong64 |
+| deepin crimson | i386、amd64、arm64、riscv64、loong64 |
+| deepin beige | amd64、arm64、riscv64、loong64（官方 i386 索引缺 `dpkg`，不可构建） |
 | deepin apricot | amd64、i386 |
 | Alpine | x86_64、x86、aarch64、armhf、armv7、ppc64le、s390x、riscv64、loongarch64 |
 

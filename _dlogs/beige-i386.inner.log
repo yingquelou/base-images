@@ -1,0 +1,81 @@
+I: automatically chosen mode: root
+I: i386 is different from amd64 but can be executed natively
+I: automatically chosen format: tar
+I: using /home/runner/mmdebstrap.CzokD8xkuu as tempdir
+W: Download is performed unsandboxed as root as file /home/runner/mmdebstrap.CzokD8xkuu/var/lib/apt/lists/partial couldn't be accessed by user _apt
+I: running apt-get update...
+I: downloading packages with apt...
+Reading package lists...
+Building dependency tree...
+Solving dependencies...
+Some packages could not be installed. This may mean that you have
+requested an impossible situation or if you are using the unstable
+distribution that some required packages have not yet been created
+or been moved out of Incoming.
+The following information may help to resolve the situation:
+
+The following packages have unmet dependencies:
+ base-files : PreDepends: awk
+ base-passwd : Depends: libc6 (>= 2.34) but it is not going to be installed
+               Depends: libdebconfclient0 (>= 0.145) but it is not going to be installed
+               Depends: libselinux1 (>= 3.1~) but it is not going to be installed
+ bash : PreDepends: libc6 (>= 2.36) but it is not going to be installed
+        PreDepends: libtinfo6 (>= 6) but it is not going to be installed
+ bsdutils : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+            PreDepends: libsystemd0 (>= 254)
+ coreutils : PreDepends: libacl1 (>= 2.2.23) but it is not going to be installed
+             PreDepends: libattr1 (>= 1:2.4.48) but it is not going to be installed
+             PreDepends: libc6 (>= 2.38) but it is not going to be installed
+             PreDepends: libgmp10 (>= 2:6.3.0+dfsg) but it is not going to be installed
+             PreDepends: libselinux1 (>= 3.1~) but it is not going to be installed
+             PreDepends: libssl3 (>= 3.0.0) but it is not going to be installed
+ dash : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+ debianutils : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+ diffutils : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+ findutils : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+             PreDepends: libselinux1 (>= 3.1~) but it is not going to be installed
+ grep : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+        PreDepends: libpcre2-8-0 (>= 10.32) but it is not going to be installed
+ gzip : PreDepends: libc6 (>= 2.34) but it is not going to be installed
+        Depends: dpkg (>= 1.15.4) but it is not installable or
+                 install-info but it is not going to be installed
+ hostname : PreDepends: libc6 (>= 2.34) but it is not going to be installed
+ libc-bin : Depends: libc6 (> 2.38) but it is not going to be installed
+            Depends: libc6 (< 2.39) but it is not going to be installed
+ ncurses-bin : PreDepends: libc6 (>= 2.34) but it is not going to be installed
+               PreDepends: libtinfo6 (>= 6.3) but it is not going to be installed
+ perl-base : PreDepends: libc6 (>= 2.38) but it is not going to be installed
+             PreDepends: libcrypt1 (>= 1:4.1.0) but it is not going to be installed
+             PreDepends: dpkg (>= 1.17.17) but it is not installable
+ sed : PreDepends: libacl1 (>= 2.2.23) but it is not going to be installed
+       PreDepends: libc6 (>= 2.38) but it is not going to be installed
+       PreDepends: libselinux1 (>= 3.1~) but it is not going to be installed
+ sysvinit-utils : Depends: libc6 (>= 2.38) but it is not going to be installed
+ tar : PreDepends: libacl1 (>= 2.2.23) but it is not going to be installed
+       PreDepends: libc6 (>= 2.34) but it is not going to be installed
+       PreDepends: libselinux1 (>= 3.1~) but it is not going to be installed
+ util-linux : PreDepends: libpam-modules but it is not going to be installed
+              PreDepends: libpam-runtime but it is not going to be installed
+              PreDepends: libblkid1 (= 2.40.4-3deepin4) but it is not going to be installed
+              PreDepends: libc6 (>= 2.38) but it is not going to be installed
+              PreDepends: libcap-ng0 (>= 0.7.9) but it is not going to be installed
+              PreDepends: libcrypt1 (>= 1:4.1.0) but it is not going to be installed
+              PreDepends: libmount1 (= 2.40.4-3deepin4) but it is not going to be installed
+              PreDepends: libpam0g (>= 0.99.7.1) but it is not going to be installed
+              PreDepends: libselinux1 (>= 3.1~) but it is not going to be installed
+              PreDepends: libsmartcols1 (= 2.40.4-3deepin4) but it is not going to be installed
+              PreDepends: libsystemd0
+              PreDepends: libtinfo6 (>= 6) but it is not going to be installed
+              PreDepends: libudev1 (>= 183) but it is not going to be installed
+              PreDepends: libuuid1 (= 2.40.4-3deepin4) but it is not going to be installed
+E: Unable to satisfy dependencies. Reached two conflicting assignments:
+   1. perl-base:i386=5.36.0-10deepin1 is selected for install
+   2. perl-base:i386 PreDepends dpkg (>= 1.17.17)
+      but none of the choices are installable:
+      [no choices]
+E: apt download failed: E: apt-get --yes -oDebug::pkgDpkgPm=1 -oDir::Log=/dev/null -oAPT::Keep-Fds::=8 -oDPkg::Tools::options::'cat >&8'::InfoFD=8 -oDpkg::Pre-Install-Pkgs::=cat >&8 -oDebug::NoLocking=1 -oDpkg::Use-Pty=0 -oDPkg::Chroot-Directory= install ?narrow(?or(?archive(^beige$),?codename(^beige$)),?architecture(i386),?essential) -oAPT::Status-Fd=<$fd> -oDpkg::Use-Pty=false failed: process exited with 100 and error in console output
+W: hooklistener errored out: E: received eof on socket
+
+I: main() received signal PIPE: waiting for setup...
+I: removing tempdir /home/runner/mmdebstrap.CzokD8xkuu...
+E: mmdebstrap failed to run
