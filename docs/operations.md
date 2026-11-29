@@ -94,10 +94,14 @@ GH_TOKEN=... python3 scripts/registry-gc.py --package debian --package alpine
 GH_TOKEN=... python3 scripts/registry-gc.py --package debian --apply
 ```
 
-`gc.yml` 每周一跑一次（默认只演练），也可以在 Actions 里手动 `apply`。包清单来自
-`build-plan.py --list-packages`，所以新增发行版自动纳入回收范围。
+`gc.yml` 每周一跑一次，只盘点不删：有孤儿会在 Actions 上打一条 warning，把「该清了」
+变成可见的提示。包清单来自 `build-plan.py --list-packages`，新增发行版自动纳入回收范围。
 
-`packages: write` 的 `GITHUB_TOKEN` 就够删版本；本地用 PAT 时需要 `delete:packages`。
+为什么自动盘点、手动删除：工作流令牌（`GITHUB_TOKEN`）能读版本列表，但删用户级包的
+版本会 404——这一段只认 `delete:packages`。所以真删二选一：
+
+- 本地跑一次 `GH_TOKEN=... python3 scripts/registry-gc.py --package <pkg> --apply`（当前 PAT 就够）；
+- 或者给仓库配上 `GHCR_TOKEN`（PAT，含 `delete:packages`），再在 Actions 里勾 `apply`。
 
 ## 常见问题
 
