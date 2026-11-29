@@ -108,6 +108,8 @@ rootfs 构建阶段只清理缓存、文档、语言包和临时文件，保证�
   qemu-user 对应的静态二进制，CI 的 `qemu-user-binfmt` 已包含。
 - deepin 站点不支持 `HEAD` 请求（返回 404），探测架构必须用 `GET`；`suite-arches.py` 与
   构建脚本都按这个约定写。
+- 现代套件的 i386 在 amd64 runner 上由内核 IA32 兼容直接原生执行，**不需要** `qemu-i386`
+  （deepin crimson 的 i386 就是这样构建成功的：mmdebstrap 不视为跨架构）。
 - warty / hoary 的 i386 是 2004–2005 年的 glibc，在新内核上会触发 ld.so 断言；Ubuntu 26.04 的
   qemu-user 不再带 i386 目标，CI 会临时下载 Debian bookworm 的 `qemu-i386-static` 并注册 binfmt，
   构建完成后撤销。这两个套件的 i386 因此明显慢于其他架构。
