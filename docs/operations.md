@@ -74,6 +74,31 @@ docker run --rm --platform linux/amd64 ghcr.io/yingquelou/debian:bookworm \
 docker run --rm ghcr.io/yingquelou/alpine:3.24.4 sh -c 'apk update && apk add hello'
 ```
 
+## 注册表回收
+
+多架构镜像在 GHCR 里是「索引 + 若干子清单」，每个清单都是包的一个 version。索引有标签，
+子清单没有；构建过几次就会攒下一堆无标签版本，包页面上一眼看去全是 digest。
+
+`scripts/registry-gc.py` 按**可达性**清理，不看时间也不猜名字：
+
+- 从真实标签（不匹配 `--internal-pattern`，默认 `staging-`）出发，沿索引递归展开，
+  走得到的版本保留；
+- 只带内部标签、或完全没标签的版本删掉；
+- 比 `--min-age-hours`（默认 6 小时）更新的先不动，避免和飞行中的构建抢。
+
+```bash
+# 演练：只打印每个包会删多少
+GH_TOKEN=... python3 scripts/registry-gc.py --package debian --package alpine
+
+# 真删
+GH_TOKEN=... python3 scripts/registry-gc.py --package debian --apply
+```
+
+`gc.yml` 每周一跑一次（默认只演练），也可以在 Actions 里手动 `apply`。包清单来自
+`build-plan.py --list-packages`，所以新增发行版自动纳入回收范围。
+
+`packages: write` 的 `GITHUB_TOKEN` 就够删版本；本地用 PAT 时需要 `delete:packages`。
+
 ## 常见问题
 
 | 现象 | 原因 | 处理 |

@@ -44,6 +44,8 @@ def main(argv):
                              "只描述基础镜像，不含 gcc/python 等派生变体")
     parser.add_argument("--list-distros", action="store_true",
                         help="列出已注册的发行版/变体/管线后退出")
+    parser.add_argument("--list-packages", action="store_true",
+                        help="只打印包名（每个发行版一行），给 registry-gc 之类用")
     parser.add_argument("--doctor", action="store_true",
                         help="对每个发行版自检：构建入口存在、套件清单可读、官方架构可解析")
     parser.add_argument("--confirm", action="store_true",
@@ -55,6 +57,10 @@ def main(argv):
                         help="大范围护栏：任务数超过该值需要 --confirm（默认 %d）" % DEFAULT_MAX_JOBS)
     args = parser.parse_args(argv)
 
+    if args.list_packages:
+        for spec in specs:
+            print(spec.name)
+        return 0
     if args.list_distros:
         return engine.list_distros(specs)
     if args.doctor:

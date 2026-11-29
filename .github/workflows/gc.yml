@@ -1,0 +1,73 @@
+name: gc
+
+# 注册表回收：删掉「没有标签、也没被任何镜像引用」的版本，以及只带内部标签
+# （staging-*）的版本。目的是让包的版本列表只剩真实镜像，不多出子清单和中间产物。
+#
+# 判定不看时间、只看可达性：从真实标签出发沿索引展开，走不到的都算垃圾。
+# 默认只演练（打印计划），apply=true 才真删。
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: '要回收的包（逗号分隔）；留空=全部已注册发行版'
+        type: string
+        default: ''
+      apply:
+        description: '真的删除（不勾=只打印计划）'
+        type: boolean
+        default: false
+      min_age_hours:
+        description: '比这更新的版本先不动（给在飞的构建留窗口）'
+        type: string
+        default: '6'
+  schedule:
+    # 每周一 04:23 UTC：清理上周构建留下的孤儿
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: gc
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve packages
+        id: scope
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PACKAGES" ]; then
+            pkgs=$(printf '%s' "$PACKAGES" | tr ',' ' ')
+          else
+            # specs/ 是唯一事实来源：新增发行版自动纳入回收范围
+            pkgs=$(python3 scripts/build-plan.py --list-packages | tr '\n' ' ')
+          fi
+          echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
+          echo "回收范围：$pkgs"
+
+      - name: Sweep
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          PACKAGES: ${{ steps.scope.outputs.packages }}
+          APPLY: ${{ inputs.apply }}
+          MIN_AGE_HOURS: ${{ inputs.min_age_hours || '6' }}
+        run: |
+          set -euo pipefail
+          args=(--owner "$IMAGE_OWNER" --min-age-hours "$MIN_AGE_HOURS")
+          for pkg in $PACKAGES; do args+=(--package "$pkg"); done
+          if [ "$APPLY" = "true" ]; then args+=(--apply); fi
+          {
+            echo '```'
+            python3 scripts/registry-gc.py "${args[@]}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY" | sed -n '1,200p'
